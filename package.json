@@ -1,0 +1,76 @@
+{
+  "name": "clockdesk",
+  "version": "0.4.0",
+  "description": "Offline attendance",
+  "main": "out/main.cjs",
+  "scripts": {
+    "test": "node --experimental-strip-types --test tests/*.mjs",
+    "build": "tsc && vite build --base=./ && esbuild src/main/main.ts src/main/preload.ts --bundle --platform=node --external:electron --external:better-sqlite3 --external:exceljs --outdir=out --out-extension:.js=.cjs --loader:.sql=text",
+    "start": "npm run build && electron .",
+    "dist": "npm run build && electron-builder --win nsis --x64 --publish never",
+    "mac": "electron-builder --mac zip --arm64 --x64 --publish never"
+  },
+  "keywords": [],
+  "author": "Clockdesk",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@radix-ui/react-slot": "^1.5.3",
+    "better-sqlite3": "^13.2.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "exceljs": "^4.4.0",
+    "lucide-react": "^1.91.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^2.6.2",
+    "zod": "^4.6.7",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "electron": "^42.11.18",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "prettier": "^3.10.2",
+    "tailwindcss": "^3.4.19",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8"
+  },
+  "build": {
+    "appId": "in.clockdesk.attendance",
+    "productName": "Clockdesk",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "out/**"
+    ],
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "extraResources": [
+      {
+        "from": "native/runtime",
+        "to": "scanner"
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "deleteAppDataOnUninstall": false
+    },
+    "npmRebuild": false,
+    "artifactName": "Clockdesk-${version}-x64.${ext}",
+    "mac": {
+      "category": "public.app-category.business",
+      "artifactName": "Clockdesk-Training-${version}-${arch}.${ext}"
+    }
+  }
+}

@@ -1,0 +1,2 @@
+# Clockdesk
+Read docs/plan.md and src/main/schema.sql before changes. Main owns all files, authorization, dates and hardware. Validate each IPC operation and sender. Never accept an employee ID as evidence of a hardware scan. No raw captures, templates, secrets or production records in logs, fixtures or renderer. Use synthetic records only. Keep demo storage separate. Preserve userData, app identity and backup compatibility. Use additive versioned migrations. Run npm test and npm run build before review. Hardware acceptance is a separate Windows gate.

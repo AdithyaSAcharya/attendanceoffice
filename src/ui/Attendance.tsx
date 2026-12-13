@@ -1,0 +1,400 @@
+import React, { useState } from "react";
+import {
+  Users,
+  LogIn,
+  LogOut,
+  Clock,
+  Search,
+  FileSpreadsheet,
+  Download,
+  Plus,
+  ListFilter,
+} from "lucide-react";
+import { Button, Card, Input, NativeSelect } from "./components/ui";
+import { dateKey, days } from "../shared/domain";
+export const duration = (n: number) =>
+  Math.floor(n / 60) + "h " + String(n % 60).padStart(2, "0") + "m";
+export const pretty = (s: string) =>
+  new Date(s + "T12:00:00").toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+const labels: Record<string, string> = {
+  Open: "On site",
+  Complete: "Checked out",
+  Pending: "Not in yet",
+  Off: "Day off",
+  Absent: "Absent",
+};
+export function Person({ x }: any) {
+  return (
+    <div className="flex gap-3 items-center">
+      <span className="avatar">
+        {x.name
+          .trim()
+          .split(/\s+/)
+          .slice(0, 2)
+          .map((w: string) => w[0])
+          .join("")
+          .toUpperCase()}
+      </span>
+      <div>
+        <strong className="font-semibold">{x.name}</strong>
+        <p className="text-xs mt-0.5">
+          {x.id} · {x.department}
+        </p>
+      </div>
+    </div>
+  );
+}
+export function Find({ q, set }: any) {
+  return (
+    <div className="relative">
+      <Search size={16} className="absolute left-3 top-3 text-slate-500" />
+      <Input
+        type="search"
+        aria-label="Find employee"
+        className="pl-9 w-64"
+        value={q}
+        onChange={(e) => set(e.target.value)}
+        placeholder="Name, ID or department"
+      />
+    </div>
+  );
+}
+export function Attendance({
+  db,
+  rows,
+  filter,
+  action,
+  open,
+  report,
+  busy,
+}: any) {
+  const [q, Q] = useState(""),
+    [state, S] = useState("All");
+  const data: any[] = report ? rows : db.today;
+  const total = (key: string) => data.reduce((v, x) => v + x[key], 0);
+  const count = (status: string) =>
+    data.filter((x) => x.status === status).length;
+  const visible = data.filter(
+    (x) =>
+      (state === "All" ||
+        state === x.status ||
+        (state === "Holiday" && x.holiday && x.arrival) ||
+        (state === "Late" && x.late > 0)) &&
+      [x.name, x.department, x.id]
+        .join(" ")
+        .toLowerCase()
+        .includes(q.trim().toLowerCase()),
+  );
+  const cards: [string, number | string, typeof Users, string, string][] =
+    report
+      ? [
+          [
+            "Days attended",
+            count("Open") + count("Complete"),
+            Users,
+            "teal",
+            "",
+          ],
+          ["Worked", duration(total("worked")), Clock, "blue", ""],
+          ["Overtime", duration(total("overtime")), LogOut, "violet", ""],
+          ["Days absent", count("Absent"), LogIn, "amber", ""],
+        ]
+      : [
+          ["On site", count("Open"), LogIn, "teal", "Open"],
+          ["Not in yet", count("Pending"), Clock, "amber", "Pending"],
+          ["Checked out", count("Complete"), LogOut, "blue", "Complete"],
+          [
+            "Late arrivals",
+            data.filter((x) => x.late > 0).length,
+            Users,
+            "violet",
+            "Late",
+          ],
+        ];
+  const change = (key: string, value: string) => {
+    let next = { ...filter, [key]: value };
+    if (!value) delete next[key];
+    action("report", next);
+  };
+  const span = days(filter.day, filter.period);
+  return (
+    <>
+      {report && (
+        <Card>
+          <div className="flex gap-3 flex-wrap items-end">
+            <label>
+              Report
+              <NativeSelect
+                disabled={busy}
+                value={filter.period}
+                onChange={(e) => change("period", e.target.value)}
+              >
+                {["Daily", "Weekly", "Monthly"].map((v) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </NativeSelect>
+            </label>
+            <label>
+              {filter.period === "Daily"
+                ? "Date"
+                : "Choose a date in the period"}
+              <Input
+                required
+                type="date"
+                max={dateKey()}
+                value={filter.day}
+                onChange={(e) =>
+                  e.target.validity.valid && change("day", e.target.value)
+                }
+              />
+            </label>
+            <label>
+              Department
+              <NativeSelect
+                disabled={busy}
+                value={filter.department || ""}
+                onChange={(e) => change("department", e.target.value)}
+              >
+                <option value="">All departments</option>
+                {db.departments.map((d: any) => (
+                  <option key={d.name}>{d.name}</option>
+                ))}
+              </NativeSelect>
+            </label>
+            <label>
+              Employee
+              <NativeSelect
+                disabled={busy}
+                value={filter.employee || ""}
+                onChange={(e) => change("employee", e.target.value)}
+              >
+                <option value="">All employees</option>
+                {db.people.map((p: any) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} · {p.id}
+                  </option>
+                ))}
+              </NativeSelect>
+            </label>
+            <Button
+              variant="ghost"
+              onClick={() =>
+                action("report", { period: "Daily", day: dateKey() })
+              }
+            >
+              Reset
+            </Button>
+          </div>
+        </Card>
+      )}
+      <div className="grid grid-cols-4 gap-3">
+        {cards.map(([title, value, Icon, tone, key]) => (
+          <button
+            key={title}
+            disabled={report}
+            aria-pressed={state === key}
+            className={"stat " + (state === key ? "ring-2 ring-teal-600" : "")}
+            onClick={() => S(state === key ? "All" : key)}
+          >
+            <span className={"metric " + tone}>
+              <Icon size={20} />
+            </span>
+            <span className="block text-slate-500 dark:text-slate-400 font-medium text-[13px]">
+              {title}
+            </span>
+            <strong className="block text-[26px] font-semibold tracking-tight tabular-nums mt-1">
+              {value}
+            </strong>
+          </button>
+        ))}
+      </div>
+      <Card className="p-0">
+        <div className="flex items-center flex-wrap gap-3 p-5">
+          <div className="mr-auto">
+            <h2 className="mb-0">
+              {report
+                ? pretty(span[0]) +
+                  (span.length > 1
+                    ? " – " +
+                      pretty(
+                        span.at(-1)! > dateKey() ? dateKey() : span.at(-1)!,
+                      )
+                    : "")
+                : "Attendance"}{" "}
+              <span className="text-xs font-medium text-slate-500 ml-1">
+                {visible.length} {report ? "records" : "shown"}
+              </span>
+            </h2>
+            {report && (
+              <p className="text-xs">Exports use minutes for all durations.</p>
+            )}
+          </div>
+          {report ? (
+            <>
+              {["xlsx", "csv"].map((k) => (
+                <Button
+                  variant={k === "csv" ? "outline" : "default"}
+                  disabled={busy || !data.length}
+                  key={k}
+                  onClick={() => action(k, filter)}
+                >
+                  {k === "xlsx" ? (
+                    <FileSpreadsheet size={16} />
+                  ) : (
+                    <Download size={16} />
+                  )}
+                  {k === "xlsx" ? "Excel" : "CSV"}
+                </Button>
+              ))}
+            </>
+          ) : (
+            <>
+              <Find q={q} set={Q} />
+              <NativeSelect
+                aria-label="Status"
+                value={state}
+                onChange={(e) => S(e.target.value)}
+              >
+                <option value="All">All statuses</option>
+                {Object.entries(labels)
+                  .filter(([k]) => k !== "Absent")
+                  .map(([v, l]) => (
+                    <option key={v} value={v}>
+                      {l}
+                    </option>
+                  ))}
+                <option value="Holiday">Worked on holiday</option>
+                <option value="Late">Late arrivals</option>
+              </NativeSelect>
+            </>
+          )}
+        </div>
+        {visible.length ? (
+          <div className="overflow-auto max-h-[64vh]">
+            <table className="w-full">
+              <thead className="sticky top-0">
+                <tr>
+                  {(report
+                    ? [
+                        "Date",
+                        "Employee",
+                        "Status",
+                        "In",
+                        "Out",
+                        "Worked",
+                        "Late",
+                        "Early",
+                        "Overtime",
+                        "Source",
+                        "",
+                      ]
+                    : ["Employee", "Status", "In", "Out", "Worked", "Action"]
+                  ).map((k) => (
+                    <th key={k}>{k}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map((x) => {
+                  const active = db.people.some(
+                    (e: any) => e.active && e.id === x.id,
+                  );
+                  const direction = x.arrival ? "Out" : "In";
+                  return (
+                    <tr key={x.date + x.id}>
+                      {report && <td>{pretty(x.date)}</td>}
+                      <td>
+                        <Person x={x} />
+                      </td>
+                      <td>
+                        <span className={"pill " + x.status}>
+                          {x.status === "Complete"
+                            ? "Checked out"
+                            : labels[x.status]}
+                        </span>
+                        {x.holiday && (
+                          <p className="text-xs mt-1 text-teal-700 dark:text-teal-300">
+                            {x.arrival ? "Holiday work" : "Holiday"} ·{" "}
+                            {x.holiday}
+                          </p>
+                        )}
+                      </td>
+                      <td>
+                        {x.arrival || "—"}
+                        {!report && x.late > 0 && (
+                          <p className="text-amber-600 text-xs">
+                            {x.late}m late
+                          </p>
+                        )}
+                      </td>
+                      <td>{x.departure || "—"}</td>
+                      <td>{x.departure ? duration(x.worked) : "—"}</td>
+                      {report && (
+                        <>
+                          <td>{x.late}m</td>
+                          <td>{x.early}m</td>
+                          <td>{x.overtime}m</td>
+                          <td>{x.source}</td>
+                        </>
+                      )}
+                      <td>
+                        {!report && active && !x.departure && (
+                          <Button
+                            className="h-8 px-3 mr-1 text-xs"
+                            variant={x.arrival ? "outline" : "default"}
+                            onClick={() => open("manual", { ...x, direction })}
+                          >
+                            Check {direction.toLowerCase()}
+                          </Button>
+                        )}
+                        <Button
+                          variant="ghost"
+                          className="h-8 px-2 text-xs"
+                          aria-label={"Correct " + x.name}
+                          onClick={() => open("correct", x)}
+                        >
+                          Edit
+                        </Button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="p-10 text-center border-t">
+            <h2>
+              {db.people.length
+                ? "No matching records"
+                : "Add your first employee"}
+            </h2>
+            {!db.people.length ? (
+              <Button onClick={() => open("employee")}>
+                <Plus size={16} />
+                Add employee
+              </Button>
+            ) : report ? (
+              <p>Try another date or reset the filters.</p>
+            ) : (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  Q("");
+                  S("All");
+                }}
+              >
+                <ListFilter size={16} />
+                Clear filters
+              </Button>
+            )}
+          </div>
+        )}
+      </Card>
+    </>
+  );
+}

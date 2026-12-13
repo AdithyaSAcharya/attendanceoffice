@@ -1,0 +1,126 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+@layer base {
+  body {
+    @apply bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 text-sm;
+    font-family: "Segoe UI", sans-serif;
+  }
+  * {
+    @apply border-slate-200 dark:border-slate-800;
+  }
+  .dark {
+    color-scheme: dark;
+  }
+  h1 {
+    @apply text-3xl font-semibold tracking-tight;
+  }
+  h2 {
+    @apply font-semibold text-lg mb-3;
+  }
+  p {
+    @apply text-slate-500 dark:text-slate-400;
+  }
+  label {
+    @apply flex flex-col gap-1 text-xs font-medium;
+  }
+  form,
+  header,
+  nav {
+    @apply flex gap-3 flex-wrap items-end;
+  }
+  td,
+  th {
+    @apply p-3 border-b text-left whitespace-nowrap;
+  }
+  th {
+    @apply text-xs font-medium text-slate-500 capitalize;
+  }
+}
+@layer base {
+  body {
+    font-family: Inter, "Segoe UI", Arial, sans-serif;
+  }
+  th {
+    @apply bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold;
+  }
+  th:first-child,
+  td:first-child {
+    @apply pl-5;
+  }
+  td {
+    @apply tabular-nums text-[13px];
+  }
+  tbody tr:hover {
+    @apply bg-slate-50 dark:bg-slate-800/60;
+  }
+  select {
+    @apply max-w-56;
+  }
+}
+@layer components {
+  .metric,
+  .avatar {
+    @apply inline-grid place-items-center h-9 w-9 rounded-xl bg-teal-50 text-teal-800 dark:bg-teal-950 dark:text-teal-300 font-semibold text-xs;
+  }
+  .metric {
+    @apply absolute right-4 top-4;
+  }
+  .avatar {
+    @apply rounded-full;
+  }
+  .pill {
+    @apply inline-flex items-center gap-1.5 text-xs font-medium py-1 px-2.5 rounded-full bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300;
+  }
+  .pill:before {
+    content: "";
+    @apply w-1.5 h-1.5 rounded-full bg-current;
+  }
+  .Open {
+    @apply bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300;
+  }
+  .Complete,
+  .blue {
+    @apply bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300;
+  }
+  .violet {
+    @apply bg-violet-50 text-violet-700 dark:bg-violet-950 dark:text-violet-300;
+  }
+  .amber,
+  .Absent {
+    @apply bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-300;
+  }
+}
+@layer components {
+  .stack {
+    @apply grid grid-cols-1 gap-4 items-stretch;
+  }
+  .stack label {
+    @apply text-[13px] gap-1.5;
+  }
+  .stack select {
+    @apply w-full;
+  }
+  .stat {
+    @apply text-left relative bg-white dark:bg-slate-900 rounded-xl border px-4 py-4 shadow-sm enabled:hover:border-teal-500 transition-colors;
+  }
+  .metric {
+    @apply right-3 top-7;
+  }
+  .avatar {
+    @apply bg-teal-50 text-teal-800 dark:bg-teal-950 dark:text-teal-200;
+  }
+}
+@media (max-width: 1130px) {
+  .metric {
+    display: none;
+  }
+  th,
+  td {
+    padding: 10px 7px;
+  }
+  th:first-child,
+  td:first-child {
+    padding-left: 12px;
+  }
+}

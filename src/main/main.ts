@@ -1,0 +1,590 @@
+import { userInfo } from "node:os";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  safeStorage,
+  session,
+  shell,
+} from "electron";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import {
+  mkdirSync,
+  existsSync,
+  readdirSync,
+  renameSync,
+  unlinkSync,
+  readFileSync,
+  writeFileSync,
+  statSync,
+} from "node:fs";
+import Database from "better-sqlite3";
+import Excel from "exceljs";
+import { Windows, Synthetic, type FingerprintProvider } from "./scanner";
+import { request, dateKey, punch } from "../shared/domain";
+import { open } from "./store";
+const demo = !app.isPackaged || process.platform === "darwin";
+if (!app.requestSingleInstanceLock()) app.quit();
+else
+  app.whenReady().then(() => {
+    const { log, snapshot, db, run, all, record, get, roster, report } = open(
+      join(
+        app.getPath("userData"),
+        demo ? "training.sqlite" : "attendance.sqlite",
+      ),
+    );
+    const scanner: FingerprintProvider = demo
+      ? new Synthetic()
+      : new Windows(join(process.resourcesPath, "scanner", "reader.exe"));
+    const win = new BrowserWindow({
+      width: 1240,
+      height: 820,
+      minWidth: 960,
+      minHeight: 660,
+      autoHideMenuBar: true,
+      webPreferences: {
+        preload: join(__dirname, "preload.cjs"),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        devTools: demo,
+      },
+    });
+    const url = pathToFileURL(join(__dirname, "../dist/index.html")).href;
+    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    win.webContents.on("will-navigate", (e) => e.preventDefault());
+    session.defaultSession.setPermissionRequestHandler((_, __, cb) =>
+      cb(false),
+    );
+    let until = 0,
+      retry = 0,
+      busy = false;
+    win.webContents.on("did-start-navigation", () => (until = 0));
+    let operator = "";
+    const account = userInfo().username;
+    const method = demo ? "Simulation" : "Reader";
+    function removeFinger(id: string, reason: string) {
+      if (run("DELETE FROM fingers WHERE id=?", id).changes)
+        log(
+          id,
+          dateKey(),
+          reason,
+          "Fingerprint removed",
+          operator,
+          account,
+          method,
+        );
+    }
+    const hash = () => all("SELECT hash FROM admin")[0]?.hash;
+    function requireAdmin() {
+      if (Date.now() >= until) throw Error("Sign in again");
+      until = Date.now() + 300000;
+    }
+    const seal = (b: Buffer) => safeStorage.encryptString(b.toString("base64"));
+    const unseal = (b: Buffer) =>
+      Buffer.from(safeStorage.decryptString(b), "base64");
+    function safeWrite(file: string, bytes: Buffer) {
+      const temp = file + "." + randomBytes(6).toString("hex") + ".tmp";
+      try {
+        writeFileSync(temp, bytes, { flag: "wx", flush: true, mode: 0o600 });
+        renameSync(temp, file);
+      } finally {
+        if (existsSync(temp)) unlinkSync(temp);
+      }
+    }
+    const archive = join(
+      app.getPath("userData"),
+      demo ? "training-copies" : "daily-copies",
+    );
+    function daily() {
+      if (!hash()) return "";
+      try {
+        mkdirSync(archive, { recursive: true });
+        const file = join(archive, dateKey() + ".clock");
+        if (!existsSync(file)) safeWrite(file, seal(db.serialize()));
+        const files = readdirSync(archive)
+          .filter((f) => /^\d{4}-\d{2}-\d{2}\.clock$/.test(f))
+          .sort();
+        for (const f of files.slice(0, -7)) unlinkSync(join(archive, f));
+        return dateKey();
+      } catch {
+        return "Failed";
+      }
+    }
+    function updateRoster(sql: string, ...values: unknown[]) {
+      db.transaction(() => {
+        run(sql, ...values);
+        snapshot(true);
+        snapshot();
+      })();
+    }
+    async function handle(input: unknown) {
+      const r = request.parse(input),
+        today = dateKey();
+      switch (r.op) {
+        case "status":
+          return {
+            demo,
+            setup: !hash(),
+            reader: await scanner.status(),
+            admin: Date.now() < until,
+          };
+        case "lock":
+          until = 0;
+          return;
+        case "setup":
+        case "login": {
+          if (Date.now() < retry) throw Error("Wait before trying again");
+          const saved = hash();
+          if (!!saved !== (r.op === "login"))
+            throw Error("Refresh and try again");
+          const salt = saved?.split(".")[0] ?? randomBytes(16).toString("hex");
+          const digest = scryptSync(r.password, salt, 64, {
+            N: 65536,
+            maxmem: 128 * 1024 * 1024,
+          });
+          if (!saved)
+            run(
+              "INSERT INTO admin VALUES(?)",
+              salt + "." + digest.toString("hex"),
+            );
+          else if (
+            !timingSafeEqual(digest, Buffer.from(saved.split(".")[1], "hex"))
+          ) {
+            retry = Date.now() + 3000;
+            throw Error("Incorrect password");
+          }
+          operator = r.operator;
+          until = Date.now() + 300000;
+          return;
+        }
+        case "scan":
+        case "enroll": {
+          if (r.op === "enroll") requireAdmin();
+          else if (!demo && r.sample) throw Error("Simulation disabled");
+          const g = new Map<string, Buffer>();
+          let matched = "";
+          try {
+            for (const row of all("SELECT * FROM fingers"))
+              g.set(row.id, unseal(row.cipher));
+            if (r.op === "enroll") {
+              if (
+                g.has(r.id) ||
+                !roster().some((x) => x.id === r.id && x.active)
+              )
+                throw Error("Select an active, unenrolled employee");
+              const b = await scanner.enroll(r.id, g);
+              try {
+                requireAdmin();
+                db.transaction(() => {
+                  run("INSERT INTO fingers VALUES(?,?)", r.id, seal(b));
+                  log(
+                    r.id,
+                    dateKey(),
+                    "Registration completed",
+                    "Fingerprint enrolled",
+                    operator,
+                    account,
+                    method,
+                  );
+                })();
+              } finally {
+                b.fill(0);
+              }
+              return;
+            }
+            const id = await scanner.identify(g, r.sample);
+            const employee = roster().find((e) => e.id === id && e.active);
+            if (!id || !employee) throw Error("No active match");
+            matched = id;
+            const now = new Date(),
+              day = dateKey(now),
+              time = now.toTimeString().slice(0, 5);
+            const [a, b] = punch(r.direction, get(id, day), time);
+            record(
+              id,
+              day,
+              a!,
+              b,
+              method,
+              demo ? "Synthetic ID matched" : "Fingerprint matched",
+              "Check-" + r.direction.toLowerCase(),
+              employee.name,
+              account,
+            );
+            return employee.name + " · " + r.direction + " · " + time;
+          } catch (error) {
+            const message =
+              error instanceof Error &&
+              [
+                "No active match",
+                "Already checked in today",
+                "No earlier open check-in today",
+                "Duplicate finger or unsupported template",
+                "Select an active, unenrolled employee",
+              ].includes(error.message)
+                ? error.message
+                : "Scanner operation failed";
+            db.transaction(() => {
+              if (r.op === "enroll")
+                log(
+                  r.id,
+                  dateKey(),
+                  message,
+                  "Enrollment rejected",
+                  operator,
+                  account,
+                  method,
+                );
+              else
+                log(
+                  matched,
+                  dateKey(),
+                  message,
+                  "Check-" + r.direction.toLowerCase() + " rejected",
+                  matched
+                    ? roster().find((x) => x.id === matched)?.name
+                    : "Unidentified",
+                  account,
+                  method,
+                );
+            })();
+            throw error;
+          } finally {
+            for (const b of g.values()) b.fill(0);
+          }
+        }
+      }
+      requireAdmin();
+      switch (r.op) {
+        case "manual": {
+          const now = new Date(),
+            time = now.toTimeString().slice(0, 5);
+          if (!roster().some((e) => e.id === r.id && e.active))
+            throw Error("Employee is inactive");
+          const [a, b] = punch(r.direction, get(r.id, today), time);
+          record(
+            r.id,
+            today,
+            a!,
+            b,
+            "Manual",
+            r.reason,
+            "Check-" + r.direction.toLowerCase(),
+            operator,
+            account,
+          );
+          return time;
+        }
+        case "password": {
+          if (Date.now() < retry) throw Error("Wait before trying again");
+          const [old, digest] = hash().split(".");
+          const derive = (pw: string, salt: string) =>
+            scryptSync(pw, salt, 64, { N: 65536, maxmem: 128 * 1024 * 1024 });
+          if (
+            !timingSafeEqual(derive(r.current, old), Buffer.from(digest, "hex"))
+          ) {
+            retry = Date.now() + 3000;
+            throw Error("Incorrect current password");
+          }
+          const salt = randomBytes(16).toString("hex");
+          run(
+            "UPDATE admin SET hash=?",
+            salt + "." + derive(r.password, salt).toString("hex"),
+          );
+          until = 0;
+          return "changed";
+        }
+        case "deleteDepartment":
+          if (
+            r.name === "General" ||
+            all("SELECT id FROM employees WHERE department=?", r.name).length
+          )
+            throw Error("Keep General and assigned departments");
+          run("DELETE FROM departments WHERE name=?", r.name);
+          break;
+        case "deleteShift":
+          if (
+            r.name === "Standard" ||
+            all("SELECT id FROM employees WHERE shift=?", r.name).length
+          )
+            throw Error("Keep Standard and assigned shifts");
+          run("DELETE FROM shifts WHERE name=?", r.name);
+          break;
+        case "review":
+          return {
+            people: roster(),
+            backup: daily(),
+            today: report(today, "Daily"),
+            departments: all("SELECT * FROM departments"),
+            shifts: all("SELECT * FROM shifts"),
+            holidays: all("SELECT * FROM holidays ORDER BY day"),
+            operator,
+            audit: all(
+              "SELECT * FROM audit LEFT JOIN event_info USING(seq) ORDER BY seq DESC",
+            ),
+          };
+        case "employee":
+          if (r.joined && r.joined > today)
+            throw Error("Start date must be today or earlier");
+          if (
+            !!r.editing !==
+            !!all("SELECT id FROM employees WHERE id=? COLLATE NOCASE", r.id)
+              .length
+          )
+            throw Error("Check the employee ID or use Edit");
+          updateRoster(
+            "INSERT INTO employees VALUES(?,?,?,?,?,1,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,phone=excluded.phone,department=excluded.department,shift=excluded.shift",
+            r.id,
+            r.name,
+            r.phone,
+            r.department,
+            r.shift,
+            r.joined ?? today,
+          );
+          break;
+        case "archive":
+        case "activate":
+          db.transaction(() => {
+            run(
+              "UPDATE employees SET active=? WHERE id=?",
+              Number(r.op === "activate"),
+              r.id,
+            );
+            snapshot();
+            if (r.op === "archive") removeFinger(r.id, "Employee archived");
+          })();
+          break;
+        case "remove":
+          db.transaction(() =>
+            removeFinger(r.id, "Removed by administrator"),
+          )();
+          break;
+        case "department":
+          run("INSERT OR IGNORE INTO departments VALUES(?)", r.name);
+          break;
+        case "shift":
+          if (r.start >= r.end) throw Error("End must follow start");
+          updateRoster(
+            "INSERT OR REPLACE INTO shifts VALUES(?,?,?,?)",
+            r.name,
+            r.start,
+            r.end,
+            r.off,
+          );
+          break;
+        case "holiday":
+          if (r.name)
+            run("INSERT OR REPLACE INTO holidays VALUES(?,?)", r.day, r.name);
+          else run("DELETE FROM holidays WHERE day=?", r.day);
+          break;
+        case "correct":
+          record(
+            r.id,
+            r.day,
+            r.arrival,
+            r.departure || null,
+            "Manual",
+            r.reason,
+            "Correction",
+            operator,
+            account,
+          );
+          break;
+        case "message": {
+          const phone = all("SELECT phone FROM employees WHERE id=?", r.id)[0]
+            ?.phone;
+          if (!/^\d{8,15}$/.test(phone))
+            throw Error("Add country code and phone number");
+          await shell.openExternal(
+            "https://wa.me/" + phone + "?text=" + encodeURIComponent(r.message),
+          );
+          break;
+        }
+        case "report":
+          return report(r.day, r.period, r);
+        case "csv":
+        case "xlsx": {
+          const rows = report(r.day, r.period, r);
+          if (!rows.length) throw Error("No rows in period");
+          const book = new Excel.Workbook(),
+            sheet = book.addWorksheet("Attendance");
+          sheet.columns = Object.keys(rows[0]).map((key) => ({
+            header: key,
+            key,
+            width: 20,
+          }));
+          for (const row of rows)
+            sheet.addRow(
+              Object.values(row).map((v) =>
+                typeof v === "string" && /^[=+@\-\t\r]/.test(v) ? "'" + v : v,
+              ),
+            );
+          sheet.views = [{ state: "frozen", ySplit: 1 }];
+          sheet.autoFilter = { from: "A1", to: "M1" };
+          sheet.getRow(1).height = 24;
+          sheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
+          sheet.getRow(1).eachCell(
+            (cell) =>
+              (cell.fill = {
+                type: "pattern",
+                pattern: "solid",
+                fgColor: { argb: "FF115E59" },
+              }),
+          );
+
+          const { filePath } = await dialog.showSaveDialog(win, {
+            defaultPath: "Attendance-" + r.day + "." + r.op,
+          });
+          if (filePath) {
+            requireAdmin();
+            if (!filePath.endsWith("." + r.op))
+              throw Error("Use the selected export extension");
+            safeWrite(filePath, Buffer.from(await book[r.op].writeBuffer()));
+            return "saved";
+          }
+          break;
+        }
+        case "backup": {
+          const { filePath } = await dialog.showSaveDialog(win, {
+            defaultPath: "Clockdesk-" + today + ".clock",
+          });
+          if (filePath) {
+            requireAdmin();
+            if (!filePath.endsWith(".clock"))
+              throw Error("Use .clock extension");
+            safeWrite(filePath, seal(db.serialize()));
+            return "saved";
+          }
+          break;
+        }
+        case "restore": {
+          const path = (
+            await dialog.showOpenDialog(win, {
+              defaultPath: archive,
+              filters: [{ name: "Clockdesk", extensions: ["clock"] }],
+            })
+          ).filePaths[0];
+          if (!path) return;
+          if (statSync(path).size > 256 * 1024 ** 2)
+            throw Error("Backup too large");
+          const copy = new Database(unseal(readFileSync(path)), {
+            readonly: true,
+          });
+          try {
+            if (
+              copy.pragma("integrity_check", { simple: true }) !== "ok" ||
+              ![1, 2, 3].includes(
+                Number(copy.pragma("user_version", { simple: true })),
+              ) ||
+              (copy.pragma("foreign_key_check") as unknown[]).length > 0 ||
+              copy.pragma("application_id", { simple: true }) !==
+                (demo ? 101 : 102)
+            )
+              throw Error("Incompatible backup");
+            if (
+              (
+                await dialog.showMessageBox(win, {
+                  message:
+                    "Replace all records and administrator password with this backup?",
+                  buttons: ["Cancel", "Restore"],
+                  defaultId: 0,
+                  cancelId: 0,
+                })
+              ).response !== 1
+            )
+              return;
+            requireAdmin();
+            writeFileSync(
+              join(app.getPath("userData"), "before-" + Date.now() + ".clock"),
+              seal(db.serialize()),
+            );
+            const tables = [
+              "admin",
+              "departments",
+              "shifts",
+              "employees",
+              "holidays",
+              "fingers",
+              "attendance",
+              "audit",
+              "assignments",
+              "event_info",
+              "holiday_work",
+            ];
+            db.transaction(() => {
+              for (const t of [...tables].reverse()) run("DELETE FROM " + t);
+              for (const t of tables) {
+                if (
+                  ["event_info", "holiday_work"].includes(t) &&
+                  Number(copy.pragma("user_version", { simple: true })) < 3
+                )
+                  continue;
+                if (
+                  t === "assignments" &&
+                  copy.pragma("user_version", { simple: true }) === 1
+                )
+                  continue;
+                for (const row of copy
+                  .prepare("SELECT * FROM " + t)
+                  .raw()
+                  .iterate() as Iterable<any[]>)
+                  run(
+                    "INSERT INTO " +
+                      t +
+                      " VALUES(" +
+                      row.map(() => "?").join(",") +
+                      ")",
+                    ...row,
+                  );
+              }
+              snapshot(true);
+              if (
+                !hash() ||
+                all("SELECT hash FROM admin").length !== 1 ||
+                !/^[a-f0-9]{32}\.[a-f0-9]{128}$/.test(hash())
+              )
+                throw Error("Invalid account");
+            })();
+            until = 0;
+            return "restored";
+          } finally {
+            copy.close();
+          }
+        }
+      }
+    }
+    db.pragma("application_id=" + (demo ? 101 : 102));
+    ipcMain.handle("clock", async (event, input) => {
+      if (
+        event.sender !== win.webContents ||
+        event.senderFrame !== win.webContents.mainFrame ||
+        event.senderFrame?.url !== url ||
+        busy
+      )
+        return { error: "Station busy or access denied" };
+      busy = true;
+      try {
+        return { value: await handle(input) };
+      } catch (e) {
+        return {
+          error:
+            e instanceof Error &&
+            e.constructor === Error &&
+            !/[/\\]|\n/.test(e.message)
+              ? e.message
+              : "Operation failed. Check input, storage and device.",
+        };
+      } finally {
+        busy = false;
+      }
+    });
+    win.on("closed", () => {
+      db.close();
+      app.quit();
+    });
+    win.loadURL(url);
+  });
