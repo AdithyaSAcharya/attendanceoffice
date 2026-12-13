@@ -13,3 +13,6 @@ Require a named session and an explanation per manual punch. Persist immutable e
 
 ## 0.5 overnight shifts
 Use the local shift start date for grouping, payroll minutes and holidays. Track calendar dates separately for both punches. Rebuild the two legacy SQLite constraints transactionally while retaining existing keys and rows. Handle morning departures and late arrivals in a single main-process path for manual and reader input. Flag unclosed previous records and provide an employee totals worksheet. Mask password fields independently by default.
+
+## 0.6 time and leave
+Add dated net-work rules and one annual balance per employee. Validate leave ranges atomically, skipping rest days. Separate lunch events from shift punches, audit changes and allow corrections. Generate the same register codes for screen and workbook. Refresh encrypted daily snapshots independently of admin login. Test upgrades, recovery, overnight breaks, limits and calendar boundaries.

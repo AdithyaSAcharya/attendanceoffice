@@ -86,7 +86,7 @@ async function call(op, x = {}) {
         department: ["Finance", "Operations", "Sales"][i % 3],
         phone: "",
         shift: "Standard",
-        joined: day,
+        joined: day.slice(0, 4) + "-01-01",
       });
       if (i !== 2 && i < 24)
         await call("correct", {
@@ -96,6 +96,19 @@ async function call(op, x = {}) {
           departure: i % 5 === 0 ? "18:05" : "",
           reason: "Training fixture",
         });
+    }
+    for (let n = 1; n < Number(day.slice(-2)); n++) {
+      const date = day.slice(0, 8) + String(n).padStart(2, "0");
+      if (new Date(date + "T12:00:00").getDay() === 0) continue;
+      for (const i of [2, 5, 8, 11, 14, 17, 20, 23])
+        if ((n + i) % 8 !== 0)
+          await call("correct", {
+            day: date,
+            id: "T" + (101 + i),
+            arrival: "09:00",
+            departure: (n + i) % 7 === 0 ? "13:30" : "18:00",
+            reason: "Training fixture",
+          });
     }
     await call("shift", {
       name: "Standard",
@@ -143,6 +156,28 @@ async function call(op, x = {}) {
     await t.locator("dialog").waitFor({ state: "hidden" });
     if (!(await call("review")).today.find((x) => x.id === "T103").arrival)
       throw Error("manual failed");
+    await t
+      .locator("tbody tr")
+      .filter({ hasText: "T103" })
+      .getByRole("button", { name: "Lunch out", exact: true })
+      .click();
+    await t.fill("[name=reason]", "Lunch test");
+    await click("Confirm lunch out");
+    await t
+      .getByRole("button", { name: "Lunch in", exact: true })
+      .first()
+      .waitFor();
+    await click("Leave");
+    await t.fill("[name=amount]", "12");
+    await click("Save allowance");
+    await t.getByText("12 paid days left").waitFor();
+    if (day.slice(5) !== "01-01") {
+      await t.fill("[name=day]", day.slice(0, 4) + "-01-01");
+      await t.fill("[name=reason]", "Family event");
+      await click("Approve leave");
+      await t.getByText("11 paid days left").waitFor();
+    }
+    await snap("Leave");
     await click("Employees");
     await click("Add employee");
     await t.fill("[name=id]", "TEST31");
@@ -162,9 +197,13 @@ async function call(op, x = {}) {
     await t.waitForTimeout(200);
     await click("Excel");
     await click("CSV");
+    await t.locator("select").first().selectOption("Monthly");
+    await t.getByText("Monthly register", { exact: false }).first().waitFor();
+    await snap("Register");
     await click("History");
     await snap("Audit-history");
     await click("Settings");
+    await snap("Rules");
     await click("Schedule");
     await click("Switch theme");
     await click("Add shift");

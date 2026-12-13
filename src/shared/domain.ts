@@ -9,7 +9,7 @@ export const request = z.discriminatedUnion("op", [
   z.object({ op: z.enum(["setup", "login"]), operator: name, password }),
   z.object({
     op: z.literal("scan"),
-    direction: z.enum(["In", "Out"]),
+    direction: z.enum(["In", "Out", "Lunch out", "Lunch in"]),
     sample: id.optional(),
   }),
   z.object({
@@ -27,7 +27,42 @@ export const request = z.discriminatedUnion("op", [
     expectedDay: day.optional(),
     reason: name,
     id,
-    direction: z.enum(["In", "Out"]),
+    direction: z.enum(["In", "Out", "Lunch out", "Lunch in"]),
+  }),
+  z.object({
+    op: z.literal("rules"),
+    half: z.int().min(1).max(1439),
+    full: z.int().min(2).max(1439),
+    grace: z.int().min(0).max(120),
+  }),
+  z.object({
+    op: z.literal("allowance"),
+    id,
+    year: z.string().regex(/^20[0-9]{2}$/),
+    amount: z.int().min(0).max(366),
+  }),
+  z.object({
+    op: z.literal("leave"),
+    id,
+    day,
+    until: day,
+    kind: z.enum(["Annual", "Sick", "Casual", "Unpaid"]),
+    reason: name,
+  }),
+  z.object({ op: z.literal("cancelLeave"), id, day, reason: name }),
+  z.object({
+    op: z.literal("lunch"),
+    id,
+    day,
+    started: z.union([
+      z.iso.datetime({ local: true, precision: -1 }),
+      z.literal(""),
+    ]),
+    finished: z.union([
+      z.iso.datetime({ local: true, precision: -1 }),
+      z.literal(""),
+    ]),
+    reason: name,
   }),
   z.object({ op: z.literal("password"), current: password, password }),
   z.object({ op: z.literal("deleteDepartment"), name }),
@@ -150,4 +185,29 @@ export function punch(
   if (!old || old.departure || (!laterDate && now <= old.arrival))
     throw Error("No earlier open check-in today");
   return [old.arrival, now];
+}
+
+export const codes: Record<string, string> = {
+  P: "Present",
+  A: "Absent",
+  L: "Leave",
+  H: "Holiday",
+  WO: "Weekly off",
+  HD: "Half day",
+  S: "Short hours",
+  O: "Open shift",
+  "…": "Pending",
+};
+export function register(rows: any[], day: string) {
+  const dates = days(day, "Monthly");
+  return [...new Set(rows.map((r) => r.id))].map((id) => {
+    const entries = new Map(
+      rows.filter((r) => r.id === id).map((r) => [r.date, r]),
+    );
+    return [
+      id,
+      [...entries.values()].at(-1).name,
+      ...dates.map((d) => entries.get(d)?.code || ""),
+    ];
+  });
 }

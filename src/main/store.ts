@@ -10,7 +10,7 @@ import {
 } from "../shared/domain";
 export function open(path: string) {
   const db = new Database(path);
-  if (Number(db.pragma("user_version", { simple: true })) > 4)
+  if (Number(db.pragma("user_version", { simple: true })) > 5)
     throw Error("Newer database");
   db.pragma("secure_delete=ON");
   // Older CHECK constraints reject both overnight shift definitions and next-day punches.
@@ -133,6 +133,8 @@ export function open(path: string) {
     const existing = get(id, day);
     if (!e || (!e.active && !existing) || day > dateKey())
       throw Error("Check employment dates");
+    if (isLeave(id, day))
+      throw Error("Cancel approved leave before recording attendance");
     const plan = existing ?? e,
       night = plan.end < plan.start;
     const next = offset(day, 1);
@@ -147,6 +149,12 @@ export function open(path: string) {
           finish > dateKey()))
     )
       throw Error("Check the punch dates for this shift");
+    const pause = lunch(id, day);
+    if (pause)
+      validateLunch(
+        { ...plan, day, inDate, outDate: finish, arrival, departure },
+        pause,
+      );
     const length = departure
       ? minutes(departure) -
         minutes(arrival) +
@@ -190,6 +198,177 @@ export function open(path: string) {
         log(id, day, reason, action, actor, account, source, old, get(id, day));
     })();
   }
+  function policy(day: string) {
+    return (
+      all(
+        "SELECT * FROM rules WHERE day<=? ORDER BY day DESC LIMIT 1",
+        day,
+      )[0] ?? { half: 240, full: 480, grace: 0 }
+    );
+  }
+  function lunch(id: string, day: string) {
+    return all("SELECT * FROM lunches WHERE day=? AND id=?", day, id)[0];
+  }
+  function validateLunch(a: any, b: any) {
+    if (
+      !a ||
+      !b.started ||
+      !/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(b.started) ||
+      b.started < (a.inDate || a.day) + "T" + a.arrival ||
+      (a.departure &&
+        (!b.finished ||
+          b.finished > (a.outDate || a.day) + "T" + a.departure)) ||
+      (b.finished &&
+        (!/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(b.finished) ||
+          b.finished <= b.started)) ||
+      (b.finished || b.started).slice(0, 10) >
+        (a.end < a.start ? offset(a.day, 1) : a.day)
+    )
+      throw Error("Check lunch times against the shift punches");
+  }
+  function isLeave(id: string, day: string) {
+    return all("SELECT * FROM leaves WHERE day=? AND id=?", day, id)[0];
+  }
+  function manage(
+    r: Extract<
+      import("../shared/domain").Request,
+      { op: "rules" | "allowance" | "leave" | "cancelLeave" | "lunch" }
+    >,
+    actor: string,
+    account: string,
+    method = "Manual",
+    punchAction?: string,
+  ) {
+    db.transaction(() => {
+      const today = dateKey();
+      if (r.op === "rules") {
+        if (r.full <= r.half) throw Error("Full day must exceed half day");
+        log(
+          "",
+          today,
+          "Effective today",
+          "Attendance rules",
+          actor,
+          account,
+          method,
+          policy(today),
+          r,
+        );
+        run(
+          "INSERT OR REPLACE INTO rules VALUES(?,?,?,?)",
+          today,
+          r.half,
+          r.full,
+          r.grace,
+        );
+        return;
+      }
+      const id = r.id;
+      if (r.op === "lunch") {
+        const old = lunch(id, r.day);
+        if (!r.started && (!old || r.finished))
+          throw Error("Enter a lunch start");
+        if (r.started) {
+          validateLunch(get(id, r.day), r);
+          run(
+            "INSERT OR REPLACE INTO lunches VALUES(?,?,?,?)",
+            r.day,
+            id,
+            r.started,
+            r.finished || null,
+          );
+        } else run("DELETE FROM lunches WHERE day=? AND id=?", r.day, id);
+        log(
+          id,
+          r.day,
+          r.reason,
+          punchAction ??
+            (method === "Manual"
+              ? "Lunch updated"
+              : old
+                ? "Lunch in"
+                : "Lunch out"),
+          actor,
+          account,
+          method,
+          old,
+          lunch(id, r.day),
+        );
+        return;
+      }
+      if (r.op === "cancelLeave") {
+        const old = isLeave(id, r.day);
+        if (!old) throw Error("No leave to cancel");
+        run("DELETE FROM leaves WHERE day=? AND id=?", r.day, id);
+        log(
+          id,
+          r.day,
+          r.reason,
+          "Leave cancelled",
+          actor,
+          account,
+          method,
+          old,
+        );
+        return;
+      }
+      if (!roster().some((x) => x.id === id && x.active))
+        throw Error("Choose an active employee");
+      const year = r.op === "allowance" ? r.year : r.day.slice(0, 4);
+      const used = all(
+        "SELECT count(*) n FROM leaves WHERE id=? AND substr(day,1,4)=? AND kind<>'Unpaid'",
+        id,
+        year,
+      )[0].n;
+      const amount =
+        all("SELECT amount FROM allowances WHERE id=? AND year=?", id, year)[0]
+          ?.amount ?? 0;
+      if (r.op === "allowance") {
+        if (used > r.amount)
+          throw Error("Already booked more days than this allowance");
+        run(
+          "INSERT OR REPLACE INTO allowances VALUES(?,?,?)",
+          id,
+          year,
+          r.amount,
+        );
+        log(
+          id,
+          today,
+          "Leave allowance for " + year,
+          "Allowance updated",
+          actor,
+          account,
+          method,
+          { amount },
+          r,
+        );
+        return;
+      }
+      if (
+        r.until < r.day ||
+        !r.until.startsWith(year) ||
+        !year.startsWith("20")
+      )
+        throw Error("Choose a range in one calendar year");
+      let n = 0;
+      for (let d = r.day; d <= r.until; d = offset(d, 1)) {
+        const e = assigned(d).find((x) => x.id === id && x.active);
+        if (!e) throw Error("Check employment dates");
+        if (rest(e, d)) continue;
+        if (get(id, d) || isLeave(id, d))
+          throw Error("Attendance or leave exists on " + d);
+        n++;
+        if (r.kind !== "Unpaid" && n + used > amount)
+          throw Error("Insufficient paid leave. Check the yearly allowance.");
+        run("INSERT INTO leaves VALUES(?,?,?,?)", d, id, r.kind, r.reason);
+        log(id, d, r.reason, "Leave approved", actor, account, method, null, {
+          kind: r.kind,
+        });
+      }
+      if (!n) throw Error("No working days in this range");
+    })();
+  }
   function report(
     day: string,
     period: string,
@@ -206,6 +385,7 @@ export function open(path: string) {
         );
         const holiday = all("SELECT name FROM holidays WHERE day=?", d)[0]
           ?.name;
+        const rule = policy(d);
         return assigned(d).flatMap((e) => {
           if (
             (filter.employee && filter.employee !== e.id) ||
@@ -217,24 +397,72 @@ export function open(path: string) {
           const plan = a ?? e;
           const overnight = plan.end < plan.start;
           const off = a?.rest ?? rest(e, d);
+          const leave = isLeave(e.id, d),
+            pause = lunch(e.id, d);
+          const minute = (v: string) =>
+            minutes(v.slice(11)) + (v.slice(0, 10) > d ? 1440 : 0);
+          const breakMinutes = pause?.finished
+            ? minute(pause.finished) - minute(pause.started)
+            : 0;
+          const stats = totals(a ?? { ...e, rest: off });
+          stats.late = Math.max(0, stats.late - rule.grace);
+          if (a?.departure) {
+            stats.worked -= breakMinutes;
+            const close = minutes(plan.end) + (overnight ? 1440 : 0);
+            stats.overtime = off
+              ? stats.worked
+              : stats.overtime -
+                (breakMinutes
+                  ? Math.max(
+                      0,
+                      minute(pause.finished) -
+                        Math.max(close, minute(pause.started)),
+                    )
+                  : 0);
+          }
+          const status = leave
+            ? "Leave"
+            : pause && !pause.finished
+              ? "Lunch"
+              : a?.departure && !off && stats.worked < rule.full
+                ? stats.worked >= rule.half
+                  ? "Half"
+                  : "Short"
+                : a
+                  ? a.departure
+                    ? "Complete"
+                    : "Open"
+                  : off
+                    ? "Off"
+                    : d === dateKey() ||
+                        (overnight &&
+                          offset(d, 1) === dateKey() &&
+                          new Date().toTimeString().slice(0, 5) < plan.end)
+                      ? "Pending"
+                      : "Absent";
+          const code = {
+            Leave: "L",
+            Lunch: "O",
+            Open: "O",
+            Half: "HD",
+            Short: "S",
+            Complete: "P",
+            Absent: "A",
+            Pending: "…",
+            Off: holiday ? "H" : "WO",
+          }[status];
           return [
             {
               date: d,
               id: e.id,
               name: e.name,
               department: e.department,
-              status: a
-                ? a.departure
-                  ? "Complete"
-                  : "Open"
-                : off
-                  ? "Off"
-                  : d === dateKey() ||
-                      (overnight &&
-                        offset(d, 1) === dateKey() &&
-                        new Date().toTimeString().slice(0, 5) < plan.end)
-                    ? "Pending"
-                    : "Absent",
+              status,
+              code,
+              breakMinutes,
+              lunchStart: pause?.started || "",
+              lunchEnd: pause?.finished || "",
+              leaveType: leave?.kind || "",
               overnight,
               shiftStart: plan.start,
               shiftEnd: plan.end,
@@ -242,7 +470,7 @@ export function open(path: string) {
               outDate: a?.departure ? a.outDate || d : "",
               arrival: a?.arrival || "",
               departure: a?.departure || "",
-              ...totals(a ?? { ...e, rest: off }),
+              ...stats,
               source: a?.source || "",
               holiday: a
                 ? (a.holiday ?? (a.rest ? holiday : "")) || ""
@@ -286,6 +514,31 @@ export function open(path: string) {
       previous.start > previous.end
     )
       throw Error("Correct the previous overnight check-out first");
+    const pause = lunch(id, day);
+    if (direction === "Lunch out" || direction === "Lunch in") {
+      if (!old || old.departure) throw Error("Check in before lunch");
+      const out = direction === "Lunch out";
+      if (out && pause) throw Error("Lunch already recorded");
+      if (!out && (!pause || pause.finished)) throw Error("Start lunch first");
+      const stamp = date + "T" + time;
+      manage(
+        {
+          op: "lunch",
+          id,
+          day,
+          started: out ? stamp : pause.started,
+          finished: out ? "" : stamp,
+          reason,
+        },
+        actor,
+        account,
+        method,
+        direction,
+      );
+      return time;
+    }
+    if (pause && !pause.finished)
+      throw Error("Return from lunch before checking out");
     const [a, b] = punch(
       direction,
       old,
@@ -334,6 +587,8 @@ export function open(path: string) {
     return { today, missing };
   }
   return {
+    manage,
+    policy,
     clock,
     dashboard,
     log,

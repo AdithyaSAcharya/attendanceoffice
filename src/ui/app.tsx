@@ -1,3 +1,7 @@
+import { Leave, Rules } from "./Office";
+import { CalendarCheck } from "lucide-react";
+const punchLabel = (v: string) =>
+  v?.startsWith("Lunch") ? v : "Check " + v?.toLowerCase();
 import {
   Plus,
   Eye,
@@ -349,6 +353,8 @@ function App() {
     e.preventDefault();
     const form = new FormData(e.currentTarget),
       v: any = Object.fromEntries(form);
+    if (op === "lunch" || op === "cancelLeave")
+      return action(op, { ...v, id: edit.id, day: edit.date || edit.day });
     if (op === "employee") {
       v.editing = !!edit.id;
       v.phone = v.phone.replace(/[ +()-]/g, "");
@@ -453,6 +459,7 @@ function App() {
     "Attendance",
     "Employees",
     "Schedule",
+    "Leave",
     "Reports",
     "History",
     "Settings",
@@ -461,6 +468,7 @@ function App() {
     "Today’s attendance",
     "Employees",
     "Work schedule",
+    "Leave management",
     "Attendance reports",
     "Change history",
     "Settings",
@@ -469,6 +477,7 @@ function App() {
     LayoutDashboard,
     Users,
     CalendarDays,
+    CalendarCheck,
     ChartColumn,
     History,
     Settings,
@@ -477,13 +486,16 @@ function App() {
     "Today",
     "Employees",
     "Schedule",
+    "Leave",
     "Reports",
     "History",
     "Settings",
   ];
   const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const title: Record<string, string> = {
-    manual: "Check " + edit.direction?.toLowerCase() + "?",
+    cancelLeave: "Cancel leave?",
+    lunch: "Correct lunch",
+    manual: punchLabel(edit.direction) + "?",
     correct: "Edit attendance",
     employee: edit.id ? "Edit employee" : "Add employee",
     message: "WhatsApp message",
@@ -567,7 +579,7 @@ function App() {
                   />
                 )}
                 <div className="grid grid-cols-2 gap-3">
-                  {["In", "Out"].map((direction) => (
+                  {["In", "Out", "Lunch out", "Lunch in"].map((direction) => (
                     <Button
                       disabled={busy}
                       key={direction}
@@ -579,7 +591,7 @@ function App() {
                         })
                       }
                     >
-                      Check {direction.toLowerCase()}
+                      {punchLabel(direction)}
                     </Button>
                   ))}
                 </div>
@@ -895,6 +907,24 @@ function App() {
                       .map((a: any) => {
                         const times = (s: string) => {
                           const v = JSON.parse(s);
+                          if (v?.started)
+                            return (
+                              v.started.replace("T", " ") +
+                              " – " +
+                              (v.finished?.replace("T", " ") || "Open")
+                            );
+                          if (v?.kind) return v.kind;
+                          if (v?.amount != null) return v.amount + " days";
+                          if (v?.half)
+                            return (
+                              "Half " +
+                              v.half +
+                              "m · Full " +
+                              v.full +
+                              "m · Grace " +
+                              v.grace +
+                              "m"
+                            );
                           return v
                             ? v.arrival +
                                 (v.inDate && v.inDate !== v.day
@@ -953,13 +983,18 @@ function App() {
                 </div>
               </Card>
             )}
+            {page === "Leave" && (
+              <Leave {...{ db, action, busy }} open={show} />
+            )}
             {page === "Settings" && (
               <>
+                <Rules {...{ db, action, busy }} />
                 <Card>
                   <h2>Backup and restore</h2>
                   <p>
-                    Daily copy · {db.backup}. Clockdesk keeps seven opening
-                    copies on this computer.
+                    Daily copy · {db.backup}. Clockdesk keeps seven dates on
+                    this computer. Changes are backed up every minute while
+                    running and on normal exit.
                   </p>
                   <p className="mt-2 mb-5">
                     Save a copy after work. Recovery requires the same computer
@@ -1006,6 +1041,38 @@ function App() {
                     : submit(kind)
                 }
               >
+                {kind === "cancelLeave" && (
+                  <>
+                    <p>
+                      {edit.id} · {edit.day} · Cancelling paid leave returns one
+                      day to the balance.
+                    </p>
+                    {field("reason", "Reason for cancellation")}
+                  </>
+                )}
+                {kind === "lunch" && (
+                  <>
+                    <Person x={edit} />
+                    <p>
+                      {edit.date} · Clear both times to remove a lunch record.
+                    </p>
+                    {field(
+                      "started",
+                      "Lunch out",
+                      "datetime-local",
+                      edit.lunchStart,
+                      true,
+                    )}
+                    {field(
+                      "finished",
+                      "Lunch in",
+                      "datetime-local",
+                      edit.lunchEnd,
+                      true,
+                    )}
+                    {field("reason", "Reason for correction")}
+                  </>
+                )}
                 {kind === "manual" && (
                   <>
                     <Person x={edit} />
@@ -1023,7 +1090,7 @@ function App() {
                     )}
                     <label>
                       Reason for manual{" "}
-                      {edit.direction === "In" ? "check-in" : "check-out"}
+                      {punchLabel(edit.direction).toLowerCase()}
                       <Input
                         required
                         name="reason"
@@ -1220,16 +1287,21 @@ function App() {
                   </Button>
                   <Button disabled={busy}>
                     {kind === "manual"
-                      ? "Confirm check-" + edit.direction.toLowerCase()
+                      ? "Confirm " +
+                        punchLabel(edit.direction)
+                          .toLowerCase()
+                          .replace("check ", "check-")
                       : kind === "message"
                         ? "Open WhatsApp"
                         : kind === "password"
                           ? "Save and lock"
                           : kind === "correct"
                             ? "Save correction"
-                            : edit.id || edit.name
-                              ? "Save changes"
-                              : title[kind]}
+                            : kind === "cancelLeave"
+                              ? "Confirm cancellation"
+                              : edit.id || edit.name
+                                ? "Save changes"
+                                : title[kind]}
                   </Button>
                 </footer>
               </form>

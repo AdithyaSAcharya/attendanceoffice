@@ -196,6 +196,23 @@ test("IPC, persistence, synthetic enrollment, export and recovery", async () => 
         fs.statSync(path.join(dir, "Attendance-" + day + "." + ext)).size > 50,
       );
     }
+    await call("lunch", {
+      id,
+      day,
+      started: day + "T13:00",
+      finished: day + "T14:00",
+      reason: "Test",
+    });
+    await call("allowance", { id, year: day.slice(0, 4), amount: 12 });
+    await call("xlsx", { day, period: "Monthly" });
+    const book = new (require("exceljs").Workbook)();
+    await book.xlsx.readFile(path.join(dir, "Attendance-" + day + ".xlsx"));
+    assert.equal(
+      book
+        .getWorksheet("Monthly register")
+        .getCell(2, Number(day.slice(-2)) + 2).value,
+      "P",
+    );
     await call("backup");
     await call("archive", { id });
     assert.equal((await call("review")).audit[0].action, "Fingerprint removed");
@@ -207,12 +224,31 @@ test("IPC, persistence, synthetic enrollment, export and recovery", async () => 
     await assert.rejects(call("review"));
     close();
     await start();
+    const dailyCopy = new (require("better-sqlite3"))(
+      Buffer.from(
+        fs.readFileSync(
+          path.join(dir, "training-copies", day + ".clock"),
+          "utf8",
+        ),
+        "base64",
+      ),
+    );
+    assert.equal(
+      dailyCopy.prepare("SELECT amount FROM allowances").get().amount,
+      12,
+    );
+    dailyCopy.close();
     await call("login", auth);
     assert.equal(
       (await call("review")).people.find((x) => x.id === id).enrolled,
       1,
     );
     const copy = path.join(dir, "Clockdesk-" + dateKey() + ".clock");
+    assert.equal((await call("review")).allowances[0].amount, 12);
+    assert.equal(
+      (await call("report", { day, employee: id, period: "Daily" }))[0].worked,
+      565,
+    );
     const restoredAudit = (await call("review")).audit;
     assert.equal(restoredAudit.at(-1).actor, "Office admin");
     const legacy = new (require("better-sqlite3"))(
@@ -321,7 +357,7 @@ test("v1 upgrade retains punches, shifts and audit across restart", () => {
       const { db, report, all } = open(file);
       assert.equal(report("2024-01-02", "Daily")[0].late, 12);
       assert.equal(all("SELECT * FROM audit").length, 1);
-      assert.equal(db.pragma("user_version", { simple: true }), 4);
+      assert.equal(db.pragma("user_version", { simple: true }), 5);
       db.close();
     }
   } finally {
@@ -449,7 +485,7 @@ test("v3 constraint upgrade retains prior attendance and holiday links", () => {
           /inDate TEXT[^;]*;/,
           "PRIMARY KEY(day,id),CHECK(departure IS NULL OR departure>arrival));",
         )
-        .replace("user_version=4", "user_version=3"),
+        .replace("user_version=5", "user_version=3"),
     );
     old.exec(
       "INSERT INTO employees VALUES('N','Test','','General','Standard',1,'2024-01-01');INSERT INTO attendance VALUES('N','2024-01-01','09:00','17:00','09:00','18:00',1,'Manual');INSERT INTO holiday_work VALUES('2024-01-01','N','Test day')",
@@ -466,5 +502,105 @@ test("v3 constraint upgrade retains prior attendance and holiday links", () => {
     }
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+test("Lunch across midnight preserves lateness and excludes breaks from work", () => {
+  const s = nightOffice();
+  try {
+    const hit = (direction, time) =>
+      s.clock(
+        "N",
+        direction,
+        new Date("2024-02-" + time),
+        "Simulation",
+        "Matched",
+        "Test",
+        "local",
+      );
+    hit("In", "01T21:12");
+    hit("Lunch out", "01T23:40");
+    assert.equal(s.report("2024-02-01", "Daily")[0].status, "Lunch");
+    assert.throws(() => hit("Out", "02T00:05"));
+    hit("Lunch in", "02T00:20");
+    assert.throws(() => hit("Lunch out", "02T01:00"));
+    hit("Out", "02T06:00");
+    const row = s.report("2024-02-01", "Daily")[0];
+    assert.deepEqual(
+      [row.worked, row.breakMinutes, row.late, row.code],
+      [488, 40, 12, "P"],
+    );
+    assert.throws(() =>
+      s.record("N", "2024-02-01", "21:12", "23:59", "Manual", "Bad time"),
+    );
+  } finally {
+    s.db.close();
+  }
+});
+test("Leave skips holidays and weekly offs, respects balance, rolls back and refunds", () => {
+  const s = nightOffice();
+  try {
+    s.run("UPDATE assignments SET off='0'");
+    s.run("INSERT INTO holidays VALUES('2024-01-08','Demo holiday')");
+    const save = (r) =>
+      s.manage({ id: "N", reason: "Test", ...r }, "Admin", "local");
+    save({ op: "allowance", year: "2024", amount: 1 });
+    const booking = {
+      op: "leave",
+      kind: "Annual",
+      day: "2024-01-06",
+      until: "2024-01-09",
+    };
+    assert.throws(() => save(booking));
+    assert.equal(s.all("SELECT * FROM leaves").length, 0);
+    save({ ...booking, until: "2024-01-08" });
+    assert.throws(() =>
+      s.record("N", booking.day, "21:00", null, "Manual", "Conflict"),
+    );
+    assert.deepEqual(
+      s
+        .report(booking.day, "Monthly")
+        .slice(5, 9)
+        .map((r) => r.code),
+      ["L", "WO", "H", "A"],
+    );
+    save({ op: "cancelLeave", day: booking.day });
+    save({ ...booking, day: "2024-01-09" });
+    save({ ...booking, until: booking.day, kind: "Unpaid" });
+    assert.equal(s.all("SELECT * FROM leaves").length, 2);
+  } finally {
+    s.db.close();
+  }
+});
+test("Net day boundaries, overtime break and grace", () => {
+  const s = nightOffice();
+  try {
+    s.run("INSERT INTO rules VALUES('2024-01-01',240,480,10)");
+    for (const [d, end, code] of [
+      ["01", "01:11", "S"],
+      ["02", "01:12", "HD"],
+      ["03", "05:12", "P"],
+    ]) {
+      const day = "2024-01-" + d;
+      s.record("N", day, "21:12", end, "Manual", "Test");
+      const row = s.report(day, "Daily")[0];
+      assert.equal(row.late, 2);
+      assert.equal(row.code, code);
+    }
+    s.record("N", "2024-01-04", "21:00", "07:00", "Manual", "Test");
+    s.manage(
+      {
+        op: "lunch",
+        id: "N",
+        day: "2024-01-04",
+        started: "2024-01-05T05:55",
+        finished: "2024-01-05T06:15",
+        reason: "Test",
+      },
+      "Admin",
+      "local",
+    );
+    assert.equal(s.report("2024-01-04", "Daily")[0].overtime, 45);
+  } finally {
+    s.db.close();
   }
 });

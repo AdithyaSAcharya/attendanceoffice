@@ -24,13 +24,15 @@ import {
 import Database from "better-sqlite3";
 import Excel from "exceljs";
 import { Windows, Synthetic, type FingerprintProvider } from "./scanner";
-import { request, dateKey } from "../shared/domain";
+import { request, dateKey, register, days, codes } from "../shared/domain";
 import { open } from "./store";
 const demo = !app.isPackaged || process.platform === "darwin";
 if (!app.requestSingleInstanceLock()) app.quit();
 else
   app.whenReady().then(() => {
     const {
+      manage,
+      policy,
       clock,
       dashboard,
       log,
@@ -111,12 +113,19 @@ else
       app.getPath("userData"),
       demo ? "training-copies" : "daily-copies",
     );
+    let saved = "",
+      changes = -1;
     function daily() {
       if (!hash()) return "";
       try {
         mkdirSync(archive, { recursive: true });
         const file = join(archive, dateKey() + ".clock");
-        if (!existsSync(file)) safeWrite(file, seal(db.serialize()));
+        const n = all("SELECT total_changes() n")[0].n;
+        if (saved !== file || changes !== n || !existsSync(file)) {
+          safeWrite(file, seal(db.serialize()));
+          saved = file;
+          changes = n;
+        }
         const files = readdirSync(archive)
           .filter((f) => /^\d{4}-\d{2}-\d{2}\.clock$/.test(f))
           .sort();
@@ -131,6 +140,21 @@ else
         run(sql, ...values);
         snapshot(true);
         snapshot();
+        for (const l of all(
+          "SELECT l.day,s.off FROM leaves l JOIN employees e ON e.id=l.id JOIN shifts s ON s.name=e.shift WHERE l.day>=?",
+          dateKey(),
+        )) {
+          if (
+            l.off
+              .split(",")
+              .includes(String(new Date(l.day + "T12:00:00").getDay()))
+          )
+            throw Error(
+              "Cancel conflicting leave on " +
+                l.day +
+                " before changing weekly days off",
+            );
+        }
       })();
     }
     async function handle(input: unknown) {
@@ -266,6 +290,13 @@ else
       }
       requireAdmin();
       switch (r.op) {
+        case "allowance":
+        case "rules":
+        case "leave":
+        case "cancelLeave":
+        case "lunch":
+          manage(r, operator, account);
+          break;
         case "manual": {
           const now = new Date(),
             time = now.toTimeString().slice(0, 5);
@@ -319,6 +350,9 @@ else
           break;
         case "review":
           return {
+            policy: policy(today),
+            leaves: all("SELECT * FROM leaves ORDER BY day DESC"),
+            allowances: all("SELECT * FROM allowances"),
             people: roster(),
             backup: daily(),
             ...dashboard(),
@@ -358,6 +392,12 @@ else
               r.id,
             );
             snapshot();
+            if (
+              r.op === "archive" &&
+              all("SELECT 1 FROM leaves WHERE id=? AND day>=?", r.id, today)
+                .length
+            )
+              throw Error("Cancel current and upcoming leave before archiving");
             if (r.op === "archive") removeFinger(r.id, "Employee archived");
           })();
           break;
@@ -380,6 +420,8 @@ else
           );
           break;
         case "holiday":
+          if (r.name && all("SELECT 1 FROM leaves WHERE day=?", r.day).length)
+            throw Error("Cancel leave on this date before declaring a holiday");
           if (r.name)
             run("INSERT OR REPLACE INTO holidays VALUES(?,?)", r.day, r.name);
           else run("DELETE FROM holidays WHERE day=?", r.day);
@@ -434,6 +476,21 @@ else
             to: sheet.getCell(1, sheet.columnCount).address,
           };
           if (r.op === "xlsx") {
+            if (r.period === "Monthly") {
+              const grid = book.addWorksheet("Monthly register");
+              grid.addRow([
+                "ID",
+                "Employee",
+                ...days(r.day, "Monthly").map((d) => d.slice(-2)),
+              ]);
+              for (const row of register(rows, r.day)) grid.addRow(row);
+              grid.getColumn(1).width = 15;
+              grid.getColumn(2).width = 28;
+              grid.views = [{ state: "frozen", xSplit: 2, ySplit: 1 }];
+              grid.getRow(1).font = { bold: true };
+              grid.addRow([]);
+              for (const pair of Object.entries(codes)) grid.addRow(pair);
+            }
             const summary = book.addWorksheet("Employee totals");
             summary.addRow([
               "ID",
@@ -441,6 +498,10 @@ else
               "Days attended",
               "Absent",
               "Open entries",
+              "Half days",
+              "Leave",
+              "Short days",
+              "Lunch (min)",
               "Worked (min)",
               "Late (min)",
               "Early (min)",
@@ -454,7 +515,11 @@ else
                 /^[=+@-]/.test(name) ? "'" + name : name,
                 group.filter((x) => x.arrival).length,
                 group.filter((x) => x.status === "Absent").length,
-                group.filter((x) => x.status === "Open").length,
+                group.filter((x) => x.code === "O").length,
+                ...["HD", "L", "S"].map(
+                  (c) => group.filter((x) => x.code === c).length,
+                ),
+                group.reduce((sum, x) => sum + x.breakMinutes, 0),
                 ...(["worked", "late", "early", "overtime"] as const).map((k) =>
                   group.reduce((v, x) => v + x[k], 0),
                 ),
@@ -516,7 +581,7 @@ else
           try {
             if (
               copy.pragma("integrity_check", { simple: true }) !== "ok" ||
-              ![1, 2, 3, 4].includes(
+              ![1, 2, 3, 4, 5].includes(
                 Number(copy.pragma("user_version", { simple: true })),
               ) ||
               (copy.pragma("foreign_key_check") as unknown[]).length > 0 ||
@@ -553,10 +618,19 @@ else
               "assignments",
               "event_info",
               "holiday_work",
+              "lunches",
+              "leaves",
+              "allowances",
+              "rules",
             ];
             db.transaction(() => {
               for (const t of [...tables].reverse()) run("DELETE FROM " + t);
               for (const t of tables) {
+                if (
+                  ["lunches", "leaves", "allowances", "rules"].includes(t) &&
+                  Number(copy.pragma("user_version", { simple: true })) < 5
+                )
+                  continue;
                 if (
                   ["event_info", "holiday_work"].includes(t) &&
                   Number(copy.pragma("user_version", { simple: true })) < 3
@@ -600,6 +674,9 @@ else
       }
     }
     db.pragma("application_id=" + (demo ? 101 : 102));
+    daily();
+    const timer = setInterval(daily, 60000);
+    timer.unref();
     ipcMain.handle("clock", async (event, input) => {
       if (
         event.sender !== win.webContents ||
@@ -625,6 +702,8 @@ else
       }
     });
     win.on("closed", () => {
+      clearInterval(timer);
+      daily();
       db.close();
       app.quit();
     });

@@ -1,3 +1,4 @@
+import { Register } from "./Office";
 import React, { useState } from "react";
 import {
   Users,
@@ -21,6 +22,10 @@ export const pretty = (s: string) =>
     year: "numeric",
   });
 const labels: Record<string, string> = {
+  Half: "Half day",
+  Short: "Short hours",
+  Lunch: "At lunch",
+  Leave: "On leave",
   Open: "On site",
   Complete: "Checked out",
   Pending: "Not in yet",
@@ -82,6 +87,7 @@ export function Attendance({
     (x) =>
       (state === "All" ||
         state === x.status ||
+        (state === "Complete" && x.departure) ||
         (state === "Holiday" && x.holiday && x.arrival) ||
         (state === "Late" && x.late > 0)) &&
       [x.name, x.department, x.id]
@@ -94,7 +100,7 @@ export function Attendance({
       ? [
           [
             "Days attended",
-            count("Open") + count("Complete"),
+            data.filter((x) => x.arrival).length,
             Users,
             "teal",
             "",
@@ -106,7 +112,13 @@ export function Attendance({
       : [
           ["On site", count("Open"), LogIn, "teal", "Open"],
           ["Not in yet", count("Pending"), Clock, "amber", "Pending"],
-          ["Checked out", count("Complete"), LogOut, "blue", "Complete"],
+          [
+            "Checked out",
+            count("Complete") + count("Half") + count("Short"),
+            LogOut,
+            "blue",
+            "Complete",
+          ],
           [
             "Late arrivals",
             data.filter((x) => x.late > 0).length,
@@ -241,6 +253,9 @@ export function Attendance({
           </button>
         ))}
       </div>
+      {report && filter.period === "Monthly" && data.length > 0 && (
+        <Register rows={data} day={filter.day} />
+      )}
       <Card className="p-0">
         <div className="flex items-center flex-wrap gap-3 p-5">
           <div className="mr-auto">
@@ -379,7 +394,16 @@ export function Attendance({
                           <p className="text-xs">{pretty(x.outDate)}</p>
                         )}
                       </td>
-                      <td>{x.departure ? duration(x.worked) : "—"}</td>
+                      <td>
+                        {x.departure ? duration(x.worked) : "—"}
+                        {x.lunchStart && (
+                          <p className="text-xs">
+                            Lunch {x.lunchStart.slice(11)} –{" "}
+                            {x.lunchEnd.slice(11) || "now"}{" "}
+                            {x.lunchEnd && " · " + x.breakMinutes + "m"}
+                          </p>
+                        )}
+                      </td>
                       {report && (
                         <>
                           <td>{x.late}m</td>
@@ -389,23 +413,59 @@ export function Attendance({
                         </>
                       )}
                       <td>
-                        {!report && active && !x.departure && (
+                        {!report &&
+                          active &&
+                          ["Open", "Lunch"].includes(x.status) &&
+                          !x.lunchEnd && (
+                            <Button
+                              className="h-8 px-2 text-xs mr-1"
+                              variant="outline"
+                              onClick={() =>
+                                open("manual", {
+                                  ...x,
+                                  direction: x.lunchStart
+                                    ? "Lunch in"
+                                    : "Lunch out",
+                                })
+                              }
+                            >
+                              {x.lunchStart ? "Lunch in" : "Lunch out"}
+                            </Button>
+                          )}
+                        {!report &&
+                          active &&
+                          !x.departure &&
+                          x.status !== "Lunch" &&
+                          x.status !== "Leave" && (
+                            <Button
+                              className="h-8 px-3 mr-1 text-xs"
+                              variant={x.arrival ? "outline" : "default"}
+                              onClick={() =>
+                                open("manual", { ...x, direction })
+                              }
+                            >
+                              Check {direction.toLowerCase()}
+                            </Button>
+                          )}
+                        {x.arrival && (
                           <Button
-                            className="h-8 px-3 mr-1 text-xs"
-                            variant={x.arrival ? "outline" : "default"}
-                            onClick={() => open("manual", { ...x, direction })}
+                            variant="ghost"
+                            className="h-8 px-2 text-xs"
+                            onClick={() => open("lunch", x)}
                           >
-                            Check {direction.toLowerCase()}
+                            Edit lunch
                           </Button>
                         )}
-                        <Button
-                          variant="ghost"
-                          className="h-8 px-2 text-xs"
-                          aria-label={"Correct " + x.name}
-                          onClick={() => open("correct", x)}
-                        >
-                          Edit
-                        </Button>
+                        {x.status !== "Leave" && (
+                          <Button
+                            variant="ghost"
+                            className="h-8 px-2 text-xs"
+                            aria-label={"Correct " + x.name}
+                            onClick={() => open("correct", x)}
+                          >
+                            Edit
+                          </Button>
+                        )}
                       </td>
                     </tr>
                   );
