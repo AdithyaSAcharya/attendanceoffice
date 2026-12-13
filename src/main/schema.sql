@@ -21,5 +21,13 @@ CREATE TABLE IF NOT EXISTS lunches(day TEXT,id TEXT,started TEXT NOT NULL,finish
 CREATE TABLE IF NOT EXISTS allowances(id TEXT REFERENCES employees(id),year TEXT,amount INTEGER NOT NULL CHECK(amount>=0),PRIMARY KEY(id,year));
 CREATE TABLE IF NOT EXISTS leaves(day TEXT,id TEXT REFERENCES employees(id),kind TEXT,reason TEXT,PRIMARY KEY(day,id));
 CREATE TABLE IF NOT EXISTS rules(day TEXT PRIMARY KEY,half INTEGER,full INTEGER,grace INTEGER);
-PRAGMA user_version=5;
+COMMIT;
+BEGIN;
+CREATE TABLE IF NOT EXISTS breaks(seq INTEGER PRIMARY KEY AUTOINCREMENT,day TEXT NOT NULL,id TEXT NOT NULL,started TEXT NOT NULL,finished TEXT,FOREIGN KEY(day,id) REFERENCES attendance(day,id),CHECK(finished IS NULL OR finished>=started));
+CREATE INDEX IF NOT EXISTS by_shift ON breaks(day,id,started);
+CREATE UNIQUE INDEX IF NOT EXISTS one_open ON breaks(day,id) WHERE finished IS NULL;
+CREATE TABLE IF NOT EXISTS break_rules(day TEXT PRIMARY KEY,minimum INTEGER NOT NULL,allowance INTEGER NOT NULL);
+INSERT INTO breaks(day,id,started,finished) SELECT day,id,started,finished FROM lunches;
+DELETE FROM lunches;
+PRAGMA user_version=6;
 COMMIT;

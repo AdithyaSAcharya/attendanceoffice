@@ -1,4 +1,4 @@
-import { Leave, Rules } from "./Office";
+import { Leave, Rules, BreakEditor, BreakWarnings } from "./Office";
 import { CalendarCheck } from "lucide-react";
 const punchLabel = (v: string) =>
   v?.startsWith("Lunch") ? v : "Check " + v?.toLowerCase();
@@ -323,7 +323,11 @@ function App() {
         E({});
         return;
       }
-      if (["xlsx", "csv", "backup"].includes(op)) return;
+      if (
+        ["xlsx", "csv", "backup"].includes(op) ||
+        (op === "external" && !result)
+      )
+        return;
       if (op === "restore" && !result) return;
       E({});
       await refresh();
@@ -353,6 +357,7 @@ function App() {
     e.preventDefault();
     const form = new FormData(e.currentTarget),
       v: any = Object.fromEntries(form);
+    if (op === "lunch") v.seq = v.seq ? Number(v.seq) : undefined;
     if (op === "lunch" || op === "cancelLeave")
       return action(op, { ...v, id: edit.id, day: edit.date || edit.day });
     if (op === "employee") {
@@ -670,6 +675,13 @@ function App() {
                 </Button>
               )}
             </header>
+            <BreakWarnings db={db} open={show} />
+            {db.externalStatus === "Unavailable" && (
+              <p role="alert" className="text-amber-700 dark:text-amber-300">
+                External backup unavailable. Reconnect the drive and refresh to
+                retry.
+              </p>
+            )}
             {db.backup === "Failed" && (
               <p role="alert" className="text-red-500">
                 Daily backup failed. Save a copy in Settings.
@@ -915,6 +927,20 @@ function App() {
                             );
                           if (v?.kind) return v.kind;
                           if (v?.amount != null) return v.amount + " days";
+                          if (v?.minimum != null)
+                            return (
+                              "Break min " +
+                              v.minimum +
+                              "m · Allowed " +
+                              v.allowance +
+                              "m · Half " +
+                              v.half +
+                              "m · Full " +
+                              v.full +
+                              "m · Grace " +
+                              v.grace +
+                              "m"
+                            );
                           if (v?.half)
                             return (
                               "Half " +
@@ -1001,6 +1027,47 @@ function App() {
                     and user profile.
                   </p>
                   <Button onClick={() => action("backup")}>Save backup</Button>
+                  <div className="border-t mt-5 pt-4">
+                    <h2>Automatic external backup</h2>
+                    <p>
+                      Choose a folder on a USB drive. Clockdesk keeps one
+                      encrypted file per date there and retries every minute
+                      while running. External copies are kept until you remove
+                      them.
+                    </p>
+                    <p className="my-3 break-all text-sm font-medium">
+                      {db.externalStatus === "Unavailable"
+                        ? "Drive or folder unavailable"
+                        : db.externalStatus
+                          ? "Copy saved · " + db.externalStatus
+                          : "No folder selected"}
+                    </p>
+                    <Button
+                      disabled={busy}
+                      variant="outline"
+                      onClick={() => action("external")}
+                    >
+                      {db.externalStatus
+                        ? "Change folder"
+                        : "Choose external folder"}
+                    </Button>
+                    {db.externalStatus && (
+                      <Button
+                        disabled={busy}
+                        variant="ghost"
+                        onClick={() => {
+                          if (
+                            confirm(
+                              "Stop automatic external backups? Existing copies will be kept.",
+                            )
+                          )
+                            action("disconnect");
+                        }}
+                      >
+                        Stop external backups
+                      </Button>
+                    )}
+                  </div>
                 </Card>
                 <Card>
                   <h2>Administrator password</h2>
@@ -1053,23 +1120,7 @@ function App() {
                 {kind === "lunch" && (
                   <>
                     <Person x={edit} />
-                    <p>
-                      {edit.date} · Clear both times to remove a lunch record.
-                    </p>
-                    {field(
-                      "started",
-                      "Lunch out",
-                      "datetime-local",
-                      edit.lunchStart,
-                      true,
-                    )}
-                    {field(
-                      "finished",
-                      "Lunch in",
-                      "datetime-local",
-                      edit.lunchEnd,
-                      true,
-                    )}
+                    <BreakEditor edit={edit} />
                     {field("reason", "Reason for correction")}
                   </>
                 )}

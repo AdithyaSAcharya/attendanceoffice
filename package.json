@@ -1,6 +1,6 @@
 {
   "name": "clockdesk",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Offline attendance",
   "main": "out/main.cjs",
   "scripts": {

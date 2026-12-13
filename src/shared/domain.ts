@@ -5,7 +5,17 @@ const id = z.string().regex(/^[A-Za-z0-9_-]{1,32}$/),
   day = z.iso.date(),
   password = z.string().min(12).max(128);
 export const request = z.discriminatedUnion("op", [
-  z.object({ op: z.enum(["status", "lock", "backup", "restore", "review"]) }),
+  z.object({
+    op: z.enum([
+      "status",
+      "lock",
+      "backup",
+      "external",
+      "disconnect",
+      "restore",
+      "review",
+    ]),
+  }),
   z.object({ op: z.enum(["setup", "login"]), operator: name, password }),
   z.object({
     op: z.literal("scan"),
@@ -31,6 +41,8 @@ export const request = z.discriminatedUnion("op", [
   }),
   z.object({
     op: z.literal("rules"),
+    minimum: z.int().min(0).max(1439).optional(),
+    allowance: z.int().min(1).max(1439).optional(),
     half: z.int().min(1).max(1439),
     full: z.int().min(2).max(1439),
     grace: z.int().min(0).max(120),
@@ -52,14 +64,19 @@ export const request = z.discriminatedUnion("op", [
   z.object({ op: z.literal("cancelLeave"), id, day, reason: name }),
   z.object({
     op: z.literal("lunch"),
+    seq: z.int().positive().optional(),
     id,
     day,
     started: z.union([
-      z.iso.datetime({ local: true, precision: -1 }),
+      z.iso
+        .datetime({ local: true })
+        .refine((v) => v.length === 16 || v.length === 19),
       z.literal(""),
     ]),
     finished: z.union([
-      z.iso.datetime({ local: true, precision: -1 }),
+      z.iso
+        .datetime({ local: true })
+        .refine((v) => v.length === 16 || v.length === 19),
       z.literal(""),
     ]),
     reason: name,
@@ -179,11 +196,14 @@ export function punch(
   laterDate = false,
 ) {
   if (direction === "In") {
-    if (old) throw Error("Already checked in today");
+    if (old)
+      throw Error(
+        "Already checked in. Use Lunch out for a break or Check out to finish.",
+      );
     return [now, null];
   }
   if (!old || old.departure || (!laterDate && now <= old.arrival))
-    throw Error("No earlier open check-in today");
+    throw Error("Check in first, then check out in a later clock minute.");
   return [old.arrival, now];
 }
 

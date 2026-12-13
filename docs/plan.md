@@ -16,3 +16,6 @@ Use the local shift start date for grouping, payroll minutes and holidays. Track
 
 ## 0.6 time and leave
 Add dated net-work rules and one annual balance per employee. Validate leave ranges atomically, skipping rest days. Separate lunch events from shift punches, audit changes and allow corrections. Generate the same register codes for screen and workbook. Refresh encrypted daily snapshots independently of admin login. Test upgrades, recovery, overnight breaks, limits and calendar boundaries.
+
+## 0.7 breaks and removable storage
+Move v5 lunches into individually editable break intervals, preserve old backup imports and validate overlap and minimum duration in main. Track seconds and round combined deductions once. Warn for open breaks past the allowance or shift end, and show excess in reports. Bind an optional external encrypted copy to an admin-selected directory and retry missing drives without blocking local recovery.

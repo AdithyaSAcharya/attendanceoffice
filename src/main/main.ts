@@ -113,6 +113,39 @@ else
       app.getPath("userData"),
       demo ? "training-copies" : "daily-copies",
     );
+    // Keep the destination outside restored data. Only a native folder picker can set it.
+    const destination = join(
+      app.getPath("userData"),
+      demo ? "training-drive" : "office-drive",
+    );
+    let externalStatus = "",
+      copied = "",
+      copiedChanges = -1;
+    function externalFolder() {
+      return existsSync(destination)
+        ? unseal(readFileSync(destination)).toString("utf8")
+        : "";
+    }
+    function mirror(file: string, n: number) {
+      try {
+        const folder = externalFolder();
+        if (!folder) {
+          externalStatus = "";
+          return;
+        }
+        const target = join(folder, dateKey() + ".clock");
+        if (!statSync(folder).isDirectory()) throw Error();
+        if (target !== copied || copiedChanges !== n || !existsSync(target)) {
+          safeWrite(target, readFileSync(file));
+          copied = target;
+          copiedChanges = n;
+        }
+        externalStatus = folder;
+      } catch {
+        externalStatus = "Unavailable";
+        copiedChanges = -1;
+      }
+    }
     let saved = "",
       changes = -1;
     function daily() {
@@ -126,6 +159,7 @@ else
           saved = file;
           changes = n;
         }
+        mirror(file, n);
         const files = readdirSync(archive)
           .filter((f) => /^\d{4}-\d{2}-\d{2}\.clock$/.test(f))
           .sort();
@@ -249,13 +283,16 @@ else
           } catch (error) {
             const message =
               error instanceof Error &&
-              [
-                "No active match",
-                "Already checked in today",
-                "No earlier open check-in today",
-                "Duplicate finger or unsupported template",
-                "Select an active, unenrolled employee",
-              ].includes(error.message)
+              ((matched &&
+                error.constructor === Error &&
+                !/[/\\\n]/.test(error.message)) ||
+                [
+                  "No active match",
+                  "Already checked in today",
+                  "No earlier open check-in today",
+                  "Duplicate finger or unsupported template",
+                  "Select an active, unenrolled employee",
+                ].includes(error.message))
                 ? error.message
                 : "Scanner operation failed";
             db.transaction(() => {
@@ -274,7 +311,9 @@ else
                   matched,
                   dateKey(),
                   message,
-                  "Check-" + r.direction.toLowerCase() + " rejected",
+                  (r.direction.startsWith("Lunch")
+                    ? r.direction
+                    : "Check-" + r.direction.toLowerCase()) + " rejected",
                   matched
                     ? roster().find((x) => x.id === matched)?.name
                     : "Unidentified",
@@ -355,6 +394,7 @@ else
             allowances: all("SELECT * FROM allowances"),
             people: roster(),
             backup: daily(),
+            externalStatus,
             ...dashboard(),
             departments: all("SELECT * FROM departments"),
             shifts: all("SELECT * FROM shifts"),
@@ -455,7 +495,15 @@ else
           return report(r.day, r.period, r);
         case "csv":
         case "xlsx": {
-          const rows = report(r.day, r.period, r);
+          const rows = report(r.day, r.period, r).map((x) => ({
+            ...x,
+            breaks: x.breaks
+              .map((b: any) => b.started + " to " + (b.finished || "Open"))
+              .join("; "),
+            returnDue: x.returnDue
+              ? new Date(x.returnDue).toLocaleString("en-GB")
+              : "",
+          }));
           if (!rows.length) throw Error("No rows in period");
           const book = new Excel.Workbook(),
             sheet = book.addWorksheet("Attendance");
@@ -501,7 +549,9 @@ else
               "Half days",
               "Leave",
               "Short days",
-              "Lunch (min)",
+              "Breaks (min)",
+              "Excess (min)",
+              "Break count",
               "Worked (min)",
               "Late (min)",
               "Early (min)",
@@ -520,6 +570,8 @@ else
                   (c) => group.filter((x) => x.code === c).length,
                 ),
                 group.reduce((sum, x) => sum + x.breakMinutes, 0),
+                group.reduce((sum, x) => sum + x.excessMinutes, 0),
+                group.reduce((sum, x) => sum + x.breakCount, 0),
                 ...(["worked", "late", "early", "overtime"] as const).map((k) =>
                   group.reduce((v, x) => v + x[k], 0),
                 ),
@@ -552,6 +604,36 @@ else
           }
           break;
         }
+        case "external": {
+          const result = await dialog.showOpenDialog(win, {
+            title: "Choose a backup folder on the external drive",
+            properties: ["openDirectory", "createDirectory"],
+          });
+          const root = result.filePaths[0];
+          if (!root) return;
+          requireAdmin();
+          const folder = join(
+            root,
+            (demo ? "Clockdesk-Training-" : "Clockdesk-") +
+              randomBytes(6).toString("hex"),
+          );
+          try {
+            mkdirSync(folder, { mode: 0o700 });
+            safeWrite(join(folder, today + ".clock"), seal(db.serialize()));
+            safeWrite(destination, seal(Buffer.from(folder)));
+          } catch {
+            throw Error(
+              "Could not save the backup. Choose a writable folder with enough space.",
+            );
+          }
+          copiedChanges = -1;
+          daily();
+          return "connected";
+        }
+        case "disconnect":
+          if (existsSync(destination)) unlinkSync(destination);
+          externalStatus = "";
+          break;
         case "backup": {
           const { filePath } = await dialog.showSaveDialog(win, {
             defaultPath: "Clockdesk-" + today + ".clock",
@@ -581,7 +663,7 @@ else
           try {
             if (
               copy.pragma("integrity_check", { simple: true }) !== "ok" ||
-              ![1, 2, 3, 4, 5].includes(
+              ![1, 2, 3, 4, 5, 6].includes(
                 Number(copy.pragma("user_version", { simple: true })),
               ) ||
               (copy.pragma("foreign_key_check") as unknown[]).length > 0 ||
@@ -618,6 +700,8 @@ else
               "assignments",
               "event_info",
               "holiday_work",
+              "break_rules",
+              "breaks",
               "lunches",
               "leaves",
               "allowances",
@@ -626,6 +710,11 @@ else
             db.transaction(() => {
               for (const t of [...tables].reverse()) run("DELETE FROM " + t);
               for (const t of tables) {
+                if (
+                  ["breaks", "break_rules"].includes(t) &&
+                  Number(copy.pragma("user_version", { simple: true })) < 6
+                )
+                  continue;
                 if (
                   ["lunches", "leaves", "allowances", "rules"].includes(t) &&
                   Number(copy.pragma("user_version", { simple: true })) < 5
@@ -657,6 +746,9 @@ else
                     ...row,
                   );
               }
+              db.exec(
+                "INSERT INTO breaks(day,id,started,finished) SELECT day,id,started,finished FROM lunches; DELETE FROM lunches;",
+              );
               snapshot(true);
               if (
                 !hash() ||

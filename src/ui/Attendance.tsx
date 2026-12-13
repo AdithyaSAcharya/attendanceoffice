@@ -275,7 +275,8 @@ export function Attendance({
             </h2>
             {report && (
               <p className="text-xs">
-                Excel includes employee totals. Durations export in minutes.
+                Breaks · {total("breakMinutes")} min · Excess ·{" "}
+                {total("excessMinutes")} min. Excel includes employee totals.
               </p>
             )}
           </div>
@@ -332,6 +333,8 @@ export function Attendance({
                         "In",
                         "Out",
                         "Worked",
+                        "Breaks",
+                        "Excess",
                         "Late",
                         "Early",
                         "Overtime",
@@ -396,16 +399,32 @@ export function Attendance({
                       </td>
                       <td>
                         {x.departure ? duration(x.worked) : "—"}
-                        {x.lunchStart && (
-                          <p className="text-xs">
-                            Lunch {x.lunchStart.slice(11)} –{" "}
-                            {x.lunchEnd.slice(11) || "now"}{" "}
-                            {x.lunchEnd && " · " + x.breakMinutes + "m"}
+                        {x.breakCount > 0 && (
+                          <details className="text-xs mt-1">
+                            <summary className="cursor-pointer">
+                              {x.breakCount}{" "}
+                              {x.breakCount === 1 ? "break" : "breaks"} ·{" "}
+                              {x.breakMinutes}m
+                              {x.status === "Lunch" ? " + open" : ""}
+                            </summary>
+                            {x.breaks.map((b: any) => (
+                              <p key={b.seq}>
+                                {b.started.slice(11)} –{" "}
+                                {b.finished?.slice(11) || "Open"}
+                              </p>
+                            ))}
+                          </details>
+                        )}
+                        {x.excessMinutes > 0 && (
+                          <p className="text-amber-700 dark:text-amber-300 text-xs">
+                            {x.excessMinutes}m over allowance
                           </p>
                         )}
                       </td>
                       {report && (
                         <>
+                          <td>{x.breakMinutes}m</td>
+                          <td>{x.excessMinutes}m</td>
                           <td>{x.late}m</td>
                           <td>{x.early}m</td>
                           <td>{x.overtime}m</td>
@@ -415,21 +434,21 @@ export function Attendance({
                       <td>
                         {!report &&
                           active &&
-                          ["Open", "Lunch"].includes(x.status) &&
-                          !x.lunchEnd && (
+                          ["Open", "Lunch"].includes(x.status) && (
                             <Button
                               className="h-8 px-2 text-xs mr-1"
                               variant="outline"
                               onClick={() =>
                                 open("manual", {
                                   ...x,
-                                  direction: x.lunchStart
-                                    ? "Lunch in"
-                                    : "Lunch out",
+                                  direction:
+                                    x.status === "Lunch"
+                                      ? "Lunch in"
+                                      : "Lunch out",
                                 })
                               }
                             >
-                              {x.lunchStart ? "Lunch in" : "Lunch out"}
+                              {x.status === "Lunch" ? "Lunch in" : "Lunch out"}
                             </Button>
                           )}
                         {!report &&
@@ -453,7 +472,7 @@ export function Attendance({
                             className="h-8 px-2 text-xs"
                             onClick={() => open("lunch", x)}
                           >
-                            Edit lunch
+                            Breaks
                           </Button>
                         )}
                         {x.status !== "Leave" && (

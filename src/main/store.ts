@@ -10,7 +10,7 @@ import {
 } from "../shared/domain";
 export function open(path: string) {
   const db = new Database(path);
-  if (Number(db.pragma("user_version", { simple: true })) > 5)
+  if (Number(db.pragma("user_version", { simple: true })) > 6)
     throw Error("Newer database");
   db.pragma("secure_delete=ON");
   // Older CHECK constraints reject both overnight shift definitions and next-day punches.
@@ -149,8 +149,7 @@ export function open(path: string) {
           finish > dateKey()))
     )
       throw Error("Check the punch dates for this shift");
-    const pause = lunch(id, day);
-    if (pause)
+    for (const pause of pauses(id, day))
       validateLunch(
         { ...plan, day, inDate, outDate: finish, arrival, departure },
         pause,
@@ -199,32 +198,41 @@ export function open(path: string) {
     })();
   }
   function policy(day: string) {
-    return (
-      all(
-        "SELECT * FROM rules WHERE day<=? ORDER BY day DESC LIMIT 1",
+    return {
+      ...(all(
+        "SELECT half,full,grace FROM rules WHERE day<=? ORDER BY day DESC LIMIT 1",
         day,
-      )[0] ?? { half: 240, full: 480, grace: 0 }
+      )[0] ?? { half: 240, full: 480, grace: 0 }),
+      ...(all(
+        "SELECT minimum,allowance FROM break_rules WHERE day<=? ORDER BY day DESC LIMIT 1",
+        day,
+      )[0] ?? { minimum: 0, allowance: 60 }),
+    };
+  }
+  function pauses(id: string, day: string) {
+    return all(
+      "SELECT * FROM breaks WHERE day=? AND id=? ORDER BY started,seq",
+      day,
+      id,
     );
   }
-  function lunch(id: string, day: string) {
-    return all("SELECT * FROM lunches WHERE day=? AND id=?", day, id)[0];
-  }
+  const seconds = (stamp: string) => Date.parse(stamp + "Z") / 1000;
   function validateLunch(a: any, b: any) {
+    if (!a) throw Error("Check in before starting a break.");
+    if (b.finished && seconds(b.finished) < seconds(b.started))
+      throw Error("Lunch in cannot be earlier than Lunch out.");
     if (
-      !a ||
-      !b.started ||
-      !/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(b.started) ||
       b.started < (a.inDate || a.day) + "T" + a.arrival ||
       (a.departure &&
         (!b.finished ||
-          b.finished > (a.outDate || a.day) + "T" + a.departure)) ||
-      (b.finished &&
-        (!/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(b.finished) ||
-          b.finished <= b.started)) ||
+          b.finished.slice(0, 16) >
+            (a.outDate || a.day) + "T" + a.departure)) ||
       (b.finished || b.started).slice(0, 10) >
         (a.end < a.start ? offset(a.day, 1) : a.day)
     )
-      throw Error("Check lunch times against the shift punches");
+      throw Error(
+        "Keep every break between check-in and check-out. Edit the break times first.",
+      );
   }
   function isLeave(id: string, day: string) {
     return all("SELECT * FROM leaves WHERE day=? AND id=?", day, id)[0];
@@ -242,6 +250,13 @@ export function open(path: string) {
     db.transaction(() => {
       const today = dateKey();
       if (r.op === "rules") {
+        const {
+          minimum = policy(today).minimum,
+          allowance = policy(today).allowance,
+        } = r;
+        if (minimum > allowance)
+          throw Error("Minimum break cannot exceed the shift allowance.");
+
         if (r.full <= r.half) throw Error("Full day must exceed half day");
         log(
           "",
@@ -255,6 +270,12 @@ export function open(path: string) {
           r,
         );
         run(
+          "INSERT OR REPLACE INTO break_rules VALUES(?,?,?)",
+          today,
+          minimum,
+          allowance,
+        );
+        run(
           "INSERT OR REPLACE INTO rules VALUES(?,?,?,?)",
           today,
           r.half,
@@ -265,34 +286,75 @@ export function open(path: string) {
       }
       const id = r.id;
       if (r.op === "lunch") {
-        const old = lunch(id, r.day);
-        if (!r.started && (!old || r.finished))
-          throw Error("Enter a lunch start");
-        if (r.started) {
+        const list = pauses(id, r.day),
+          old = list.find((x) => x.seq === r.seq);
+        if (r.seq && !old) throw Error("Break changed. Refresh and try again.");
+        let seq = r.seq;
+        if (!r.started) {
+          if (!old || r.finished)
+            throw Error(
+              "Enter Lunch out or clear both times to remove an existing break.",
+            );
+          run("DELETE FROM breaks WHERE seq=?", seq);
+        } else {
+          const start = seconds(r.started),
+            end = r.finished ? seconds(r.finished) : Infinity;
           validateLunch(get(id, r.day), r);
-          run(
-            "INSERT OR REPLACE INTO lunches VALUES(?,?,?,?)",
-            r.day,
-            id,
-            r.started,
-            r.finished || null,
-          );
-        } else run("DELETE FROM lunches WHERE day=? AND id=?", r.day, id);
+          if (
+            list.some(
+              (x) =>
+                x.seq !== seq &&
+                (!x.finished || seconds(x.finished) > start) &&
+                seconds(x.started) < end,
+            )
+          )
+            throw Error("Breaks overlap. Check the other break times.");
+          const minimum = policy(r.day).minimum;
+          if (end - start < minimum * 60)
+            throw Error(
+              punchAction
+                ? "Minimum break is " +
+                    minimum +
+                    " min. Try again in " +
+                    Math.ceil(minimum * 60 - end + start) +
+                    " s."
+                : "These times are shorter than the " +
+                    minimum +
+                    " min minimum.",
+            );
+          if (seq)
+            run(
+              "UPDATE breaks SET started=?,finished=? WHERE seq=?",
+              r.started,
+              r.finished || null,
+              seq,
+            );
+          else
+            seq = Number(
+              run(
+                "INSERT INTO breaks(day,id,started,finished) VALUES(?,?,?,?)",
+                r.day,
+                id,
+                r.started,
+                r.finished || null,
+              ).lastInsertRowid,
+            );
+        }
         log(
           id,
           r.day,
           r.reason,
           punchAction ??
-            (method === "Manual"
-              ? "Lunch updated"
+            (!r.started
+              ? "Break removed"
               : old
-                ? "Lunch in"
-                : "Lunch out"),
+                ? "Break corrected"
+                : "Break added"),
           actor,
           account,
           method,
           old,
-          lunch(id, r.day),
+          pauses(id, r.day).find((x) => x.seq === seq),
         );
         return;
       }
@@ -398,27 +460,45 @@ export function open(path: string) {
           const overnight = plan.end < plan.start;
           const off = a?.rest ?? rest(e, d);
           const leave = isLeave(e.id, d),
-            pause = lunch(e.id, d);
-          const minute = (v: string) =>
-            minutes(v.slice(11)) + (v.slice(0, 10) > d ? 1440 : 0);
-          const breakMinutes = pause?.finished
-            ? minute(pause.finished) - minute(pause.started)
+            breaks = pauses(e.id, d),
+            pause = breaks.find((x) => !x.finished) ?? breaks.at(-1);
+          const close = seconds(
+            (overnight ? offset(d, 1) : d) + "T" + plan.end,
+          );
+          let elapsed = 0,
+            after = 0;
+          for (const b of breaks)
+            if (b.finished) {
+              elapsed += seconds(b.finished) - seconds(b.started);
+              after += Math.max(
+                0,
+                seconds(b.finished) - Math.max(close, seconds(b.started)),
+              );
+            }
+          const breakMinutes = Math.round(elapsed / 60);
+          const running = pause && !pause.finished;
+          const due = running
+            ? Math.min(
+                new Date(pause.started).getTime() +
+                  Math.max(0, rule.allowance * 60 - elapsed) * 1000,
+                new Date(
+                  (overnight ? offset(d, 1) : d) + "T" + plan.end,
+                ).getTime(),
+              )
             : 0;
           const stats = totals(a ?? { ...e, rest: off });
           stats.late = Math.max(0, stats.late - rule.grace);
           if (a?.departure) {
-            stats.worked -= breakMinutes;
-            const close = minutes(plan.end) + (overnight ? 1440 : 0);
+            stats.worked = Math.max(0, stats.worked - breakMinutes);
             stats.overtime = off
               ? stats.worked
-              : stats.overtime -
-                (breakMinutes
-                  ? Math.max(
-                      0,
-                      minute(pause.finished) -
-                        Math.max(close, minute(pause.started)),
-                    )
-                  : 0);
+              : Math.max(
+                  0,
+                  Math.min(
+                    stats.worked,
+                    stats.overtime - Math.round(after / 60),
+                  ),
+                );
           }
           const status = leave
             ? "Leave"
@@ -460,6 +540,13 @@ export function open(path: string) {
               status,
               code,
               breakMinutes,
+              breakSeconds: elapsed,
+              excessSeconds: Math.max(0, elapsed - rule.allowance * 60),
+              breakCount: breaks.length,
+              allowedMinutes: rule.allowance,
+              excessMinutes: Math.max(0, breakMinutes - rule.allowance),
+              breaks,
+              returnDue: due,
               lunchStart: pause?.started || "",
               lunchEnd: pause?.finished || "",
               leaveType: leave?.kind || "",
@@ -514,18 +601,22 @@ export function open(path: string) {
       previous.start > previous.end
     )
       throw Error("Correct the previous overnight check-out first");
-    const pause = lunch(id, day);
+    const pause = pauses(id, day).find((b) => !b.finished);
     if (direction === "Lunch out" || direction === "Lunch in") {
-      if (!old || old.departure) throw Error("Check in before lunch");
+      if (!old || old.departure)
+        throw Error("No active shift. Check in before starting a break.");
       const out = direction === "Lunch out";
-      if (out && pause) throw Error("Lunch already recorded");
-      if (!out && (!pause || pause.finished)) throw Error("Start lunch first");
-      const stamp = date + "T" + time;
+      if (out && pause)
+        throw Error("Already on a break. Choose Lunch in to return.");
+      if (!out && !pause)
+        throw Error("No open break. Choose Lunch out to start one.");
+      const stamp = date + "T" + now.toTimeString().slice(0, 8);
       manage(
         {
           op: "lunch",
           id,
           day,
+          seq: pause?.seq,
           started: out ? stamp : pause.started,
           finished: out ? "" : stamp,
           reason,
@@ -535,10 +626,16 @@ export function open(path: string) {
         method,
         direction,
       );
-      return time;
+      return stamp.slice(11);
     }
-    if (pause && !pause.finished)
-      throw Error("Return from lunch before checking out");
+    if (pause)
+      throw Error("Still on a break. Choose Lunch in before continuing.");
+    if (direction === "Out" && old?.departure)
+      throw Error(
+        "Already checked out at " +
+          old.departure +
+          ". Ask an administrator to correct this shift.",
+      );
     const [a, b] = punch(
       direction,
       old,
@@ -584,7 +681,15 @@ export function open(path: string) {
         overnight: x.end < x.start,
         shiftEnd: x.end,
       }));
-    return { today, missing };
+    const openBreaks = all(
+      "SELECT b.*,a.start,a.end,e.name FROM breaks b JOIN attendance a USING(day,id) JOIN employees e USING(id) WHERE b.finished IS NULL",
+    )
+      .map((b) => {
+        const r = report(b.day, "Daily", { employee: b.id })[0];
+        return r;
+      })
+      .filter(Boolean);
+    return { today, missing, openBreaks };
   }
   return {
     manage,

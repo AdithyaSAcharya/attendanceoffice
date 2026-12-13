@@ -94,9 +94,12 @@ test("IPC, persistence, synthetic enrollment, export and recovery", async () => 
       showSaveDialog: (_, opt) => ({
         filePath: path.join(dir, opt.defaultPath),
       }),
-      showOpenDialog: () => ({
-        filePaths: [path.join(dir, "Clockdesk-" + dateKey() + ".clock")],
-      }),
+      showOpenDialog: (_, options) =>
+        options.properties
+          ? { filePaths: [dir] }
+          : {
+              filePaths: [path.join(dir, "Clockdesk-" + dateKey() + ".clock")],
+            },
       showMessageBox: () => ({ response: 1 }),
     },
   };
@@ -204,6 +207,13 @@ test("IPC, persistence, synthetic enrollment, export and recovery", async () => 
       reason: "Test",
     });
     await call("allowance", { id, year: day.slice(0, 4), amount: 12 });
+    await call("rules", {
+      minimum: 0,
+      allowance: 45,
+      half: 240,
+      full: 480,
+      grace: 0,
+    });
     await call("xlsx", { day, period: "Monthly" });
     const book = new (require("exceljs").Workbook)();
     await book.xlsx.readFile(path.join(dir, "Attendance-" + day + ".xlsx"));
@@ -213,6 +223,33 @@ test("IPC, persistence, synthetic enrollment, export and recovery", async () => 
         .getCell(2, Number(day.slice(-2)) + 2).value,
       "P",
     );
+    const summary = book.getWorksheet("Employee totals");
+    assert.equal(summary.getCell("I2").value, 60);
+    assert.equal(summary.getCell("J2").value, 15);
+    assert.equal(summary.getCell("K2").value, 1);
+    await call("external");
+    const folder = (await call("review")).externalStatus;
+    const target = path.join(folder, day + ".clock"),
+      local = path.join(dir, "training-copies", day + ".clock");
+    assert.deepEqual(fs.readFileSync(target), fs.readFileSync(local));
+    fs.renameSync(folder, folder + "-gone");
+    await call("rules", {
+      minimum: 5,
+      allowance: 45,
+      half: 240,
+      full: 480,
+      grace: 0,
+    });
+    const offline = await call("review");
+    assert.equal(offline.externalStatus, "Unavailable");
+    assert.equal(offline.backup, day);
+    assert.equal(fs.existsSync(folder), false);
+    fs.renameSync(folder + "-gone", folder);
+    assert.equal((await call("review")).externalStatus, folder);
+    assert.deepEqual(fs.readFileSync(target), fs.readFileSync(local));
+    await call("disconnect");
+    assert.equal((await call("review")).externalStatus, "");
+    assert.ok(fs.existsSync(target));
     await call("backup");
     await call("archive", { id });
     assert.equal((await call("review")).audit[0].action, "Fingerprint removed");
@@ -357,7 +394,7 @@ test("v1 upgrade retains punches, shifts and audit across restart", () => {
       const { db, report, all } = open(file);
       assert.equal(report("2024-01-02", "Daily")[0].late, 12);
       assert.equal(all("SELECT * FROM audit").length, 1);
-      assert.equal(db.pragma("user_version", { simple: true }), 5);
+      assert.equal(db.pragma("user_version", { simple: true }), 6);
       db.close();
     }
   } finally {
@@ -485,7 +522,7 @@ test("v3 constraint upgrade retains prior attendance and holiday links", () => {
           /inDate TEXT[^;]*;/,
           "PRIMARY KEY(day,id),CHECK(departure IS NULL OR departure>arrival));",
         )
-        .replace("user_version=5", "user_version=3"),
+        .replace("user_version=6", "user_version=3"),
     );
     old.exec(
       "INSERT INTO employees VALUES('N','Test','','General','Standard',1,'2024-01-01');INSERT INTO attendance VALUES('N','2024-01-01','09:00','17:00','09:00','18:00',1,'Manual');INSERT INTO holiday_work VALUES('2024-01-01','N','Test day')",
@@ -522,7 +559,9 @@ test("Lunch across midnight preserves lateness and excludes breaks from work", (
     assert.equal(s.report("2024-02-01", "Daily")[0].status, "Lunch");
     assert.throws(() => hit("Out", "02T00:05"));
     hit("Lunch in", "02T00:20");
+    hit("Lunch out", "02T01:00");
     assert.throws(() => hit("Lunch out", "02T01:00"));
+    hit("Lunch in", "02T01:00");
     hit("Out", "02T06:00");
     const row = s.report("2024-02-01", "Daily")[0];
     assert.deepEqual(
@@ -602,5 +641,132 @@ test("Net day boundaries, overtime break and grace", () => {
     assert.equal(s.report("2024-01-04", "Daily")[0].overtime, 45);
   } finally {
     s.db.close();
+  }
+});
+test("Zero minimum, immediate return, repeated breaks and overnight excess", () => {
+  const s = nightOffice();
+  try {
+    const day = "2024-02-01";
+    const hit = (direction, stamp) =>
+      s.clock(
+        "N",
+        direction,
+        new Date("2024-02-" + stamp),
+        "Simulation",
+        "test",
+        "Test",
+        "Test",
+      );
+    hit("In", "01T21:00");
+    hit("Lunch out", "01T21:01:03");
+    hit("Lunch in", "01T21:01:03");
+    hit("Lunch out", "01T22:00:59");
+    hit("Lunch in", "01T22:01:00");
+    hit("Lunch out", "01T23:30:00");
+    const alert = s.dashboard(new Date(day + "T23:31:00")).openBreaks[0];
+    assert.equal(alert.returnDue, new Date("2024-02-02T00:29:59").getTime());
+    assert.throws(() => hit("In", "01T23:31:00"), /Lunch in/);
+    hit("Lunch in", "02T00:40:00");
+    assert.equal(s.dashboard().openBreaks.length, 0);
+    hit("Out", "02T06:00:00");
+    const row = s.report(day, "Daily")[0];
+    assert.deepEqual(
+      [
+        row.breakCount,
+        row.breakSeconds,
+        row.breakMinutes,
+        row.excessMinutes,
+        row.worked,
+      ],
+      [3, 4201, 70, 10, 470],
+    );
+    const edit = (values) =>
+      s.manage(
+        { op: "lunch", day, id: "N", reason: "Correction", ...values },
+        "Test",
+        "Test",
+      );
+    assert.throws(
+      () => edit({ started: day + "T23:40", finished: "2024-02-02T00:00" }),
+      /overlap/,
+    );
+    edit({
+      seq: row.breaks[2].seq,
+      started: day + "T23:30",
+      finished: "2024-02-02T00:30",
+    });
+    edit({ seq: row.breaks[1].seq, started: "", finished: "" });
+    const revised = s.report(day, "Daily")[0];
+    assert.deepEqual(
+      [revised.breakCount, revised.excessMinutes, revised.worked],
+      [2, 0, 480],
+    );
+  } finally {
+    s.db.close();
+  }
+});
+test("Minimum uses elapsed seconds and never closes an early return", () => {
+  const s = nightOffice();
+  try {
+    s.run("INSERT INTO break_rules VALUES('2024-02-01',5,45)");
+    const hit = (direction, t) =>
+      s.clock(
+        "N",
+        direction,
+        new Date("2024-02-01T" + t),
+        "Manual",
+        "Test",
+        "Test",
+        "Test",
+      );
+    hit("In", "21:00");
+    hit("Lunch out", "22:10:58");
+    assert.throws(() => hit("Lunch in", "22:15:57"), /Try again in 1 s/);
+    assert.throws(() => hit("Out", "22:15:58"), /Lunch in/);
+    hit("Lunch in", "22:15:58");
+    assert.equal(s.report("2024-02-01", "Daily")[0].breakMinutes, 5);
+    assert.throws(
+      () =>
+        s.manage(
+          {
+            op: "rules",
+            minimum: 46,
+            allowance: 45,
+            half: 240,
+            full: 480,
+            grace: 0,
+          },
+          "A",
+          "B",
+        ),
+      /cannot exceed/,
+    );
+  } finally {
+    s.db.close();
+  }
+});
+test("Legacy v5 lunches migrate exactly once", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "legacy-")),
+    file = path.join(home, "old.sqlite");
+  try {
+    const db = new (require("better-sqlite3"))(file);
+    db.exec(
+      fs
+        .readFileSync("src/main/schema.sql", "utf8")
+        .split("CREATE TABLE IF NOT EXISTS breaks(")[0] +
+        "PRAGMA user_version=5;COMMIT;",
+    );
+    db.exec(
+      "INSERT INTO employees VALUES('T','Test','','General','Standard',1,'2024-01-01');INSERT INTO attendance VALUES('T','2024-01-01','09:00','18:00','09:00','18:00',0,'Manual',NULL,NULL);INSERT INTO lunches VALUES('2024-01-01','T','2024-01-01T12:00','2024-01-01T13:00')",
+    );
+    db.close();
+    for (let i = 0; i < 2; i++) {
+      const s = open(file);
+      const row = s.report("2024-01-01", "Daily")[0];
+      assert.deepEqual([row.breakCount, row.worked], [1, 480]);
+      s.db.close();
+    }
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
   }
 });

@@ -167,6 +167,48 @@ async function call(op, x = {}) {
       .getByRole("button", { name: "Lunch in", exact: true })
       .first()
       .waitFor();
+    const row = t.locator("tbody tr").filter({ hasText: "T103" });
+    for (const label of ["Lunch in", "Lunch out", "Lunch in"]) {
+      await row.getByRole("button", { name: label, exact: true }).click();
+      await t.fill("[name=reason]", "Testing repeated breaks");
+      await click("Confirm " + label.toLowerCase());
+      await t.locator("dialog").waitFor({ state: "hidden" });
+    }
+    await row.getByText("2 breaks", { exact: false }).waitFor();
+    await row.getByRole("button", { name: "Breaks", exact: true }).click();
+    if ((await t.locator("dialog select option").count()) !== 3)
+      throw Error("Missing break choices");
+    await snap("Break-editor");
+    await click("Cancel");
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const prior = yesterday.toLocaleDateString("sv-SE");
+    if (prior.slice(0, 4) === day.slice(0, 4) && !prior.endsWith("01-01")) {
+      await call("correct", {
+        id: "T102",
+        day: prior,
+        arrival: "09:00",
+        departure: "",
+        reason: "Missed return",
+      });
+      await call("lunch", {
+        id: "T102",
+        day: prior,
+        started: prior + "T12:00",
+        finished: "",
+        reason: "Test warning",
+      });
+      await click("Refresh");
+      await t.getByText("Missing lunch returns", { exact: false }).waitFor();
+      await snap("Warning");
+      await click("Review break");
+      await t.fill("[name=finished]", prior + "T13:15");
+      await t.fill("[name=reason]", "Test corrected return");
+      await click("Save changes");
+      await t.locator("dialog").waitFor({ state: "hidden" });
+      if ((await call("review")).openBreaks.length)
+        throw Error("Unresolved break");
+    }
     await click("Leave");
     await t.fill("[name=amount]", "12");
     await click("Save allowance");
@@ -203,6 +245,11 @@ async function call(op, x = {}) {
     await click("History");
     await snap("Audit-history");
     await click("Settings");
+    await t.fill("[name=minimum]", "5");
+    await t.fill("[name=allowance]", "45");
+    await click("Save rules");
+    if ((await call("review")).policy.allowance !== 45)
+      throw Error("Break rules not saved");
     await snap("Rules");
     await click("Schedule");
     await click("Switch theme");
