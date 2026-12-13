@@ -123,6 +123,35 @@ export function Attendance({
   const span = days(filter.day, filter.period);
   return (
     <>
+      {!report && db.missing?.length > 0 && (
+        <details className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950 dark:bg-amber-950 dark:text-amber-100">
+          <summary className="cursor-pointer font-semibold">
+            Missing check-outs · {db.missing.length} to review
+          </summary>
+          <p className="text-xs mt-2">
+            Review previous work dates. Enter the actual departure time when
+            known.
+          </p>
+          {db.missing.map((r: any) => (
+            <div
+              key={r.id + r.date}
+              className="flex items-center justify-between border-t mt-2 pt-2"
+            >
+              <span>
+                {r.name} · {r.id} · {pretty(r.date)} · In {r.arrival}
+                {r.overnight ? " · Night shift" : ""}
+              </span>
+              <Button
+                variant="outline"
+                className="text-slate-800 dark:text-white"
+                onClick={() => open("correct", r)}
+              >
+                Review
+              </Button>
+            </div>
+          ))}
+        </details>
+      )}
       {report && (
         <Card>
           <div className="flex gap-3 flex-wrap items-end">
@@ -230,7 +259,9 @@ export function Attendance({
               </span>
             </h2>
             {report && (
-              <p className="text-xs">Exports use minutes for all durations.</p>
+              <p className="text-xs">
+                Excel includes employee totals. Durations export in minutes.
+              </p>
             )}
           </div>
           {report ? (
@@ -309,6 +340,14 @@ export function Attendance({
                       {report && <td>{pretty(x.date)}</td>}
                       <td>
                         <Person x={x} />
+                        {x.overnight && (
+                          <p className="text-xs mt-1">
+                            {!report && x.date !== dateKey()
+                              ? pretty(x.date) + " · "
+                              : ""}
+                            {x.shiftStart} – {x.shiftEnd} · next day
+                          </p>
+                        )}
                       </td>
                       <td>
                         <span className={"pill " + x.status}>
@@ -325,13 +364,21 @@ export function Attendance({
                       </td>
                       <td>
                         {x.arrival || "—"}
+                        {x.inDate && x.inDate !== x.date && (
+                          <p className="text-xs">{pretty(x.inDate)}</p>
+                        )}
                         {!report && x.late > 0 && (
                           <p className="text-amber-600 text-xs">
                             {x.late}m late
                           </p>
                         )}
                       </td>
-                      <td>{x.departure || "—"}</td>
+                      <td>
+                        {x.departure || "—"}
+                        {x.outDate && x.outDate !== x.date && (
+                          <p className="text-xs">{pretty(x.outDate)}</p>
+                        )}
+                      </td>
                       <td>{x.departure ? duration(x.worked) : "—"}</td>
                       {report && (
                         <>

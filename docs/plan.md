@@ -10,3 +10,6 @@ Keep the device boundary intact. Add audited administrator punches, effective-da
 
 ## 0.4 audit and Mac preview
 Require a named session and an explanation per manual punch. Persist immutable event context alongside the old history without backfilling unknown identities. Record registration, removal and matched or failed scanner attempts without biometric material. Keep a named holiday with each first punch. Preview on Mac only in the training profile.
+
+## 0.5 overnight shifts
+Use the local shift start date for grouping, payroll minutes and holidays. Track calendar dates separately for both punches. Rebuild the two legacy SQLite constraints transactionally while retaining existing keys and rows. Handle morning departures and late arrivals in a single main-process path for manual and reader input. Flag unclosed previous records and provide an employee totals worksheet. Mask password fields independently by default.

@@ -24,6 +24,7 @@ export const request = z.discriminatedUnion("op", [
   }),
   z.object({
     op: z.literal("manual"),
+    expectedDay: day.optional(),
     reason: name,
     id,
     direction: z.enum(["In", "Out"]),
@@ -44,6 +45,8 @@ export const request = z.discriminatedUnion("op", [
   z.object({ op: z.literal("holiday"), day, name: z.string().trim().max(80) }),
   z.object({
     op: z.literal("correct"),
+    inDate: day.optional(),
+    outDate: day.optional(),
     day,
     id,
     arrival: time,
@@ -87,40 +90,64 @@ export function days(day: string, period: string) {
   );
   return out;
 }
-const minutes = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
+export const minutes = (s: string) =>
+  Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
+export function offset(day: string, n: number) {
+  const d = new Date(day + "T12:00:00");
+  d.setDate(d.getDate() + n);
+  return dateKey(d);
+}
 export function totals({
   arrival,
   departure,
   start,
   end,
   rest,
+  day,
+  inDate,
+  outDate,
 }: {
   arrival?: string;
   departure?: string;
   start: string;
   end: string;
   rest: number;
+  day?: string;
+  inDate?: string;
+  outDate?: string;
 }) {
-  const a = minutes(arrival || start),
-    b = minutes(departure || end),
-    worked = departure ? b - a : 0;
+  const night = end < start;
+  const a =
+    minutes(arrival || start) + (inDate && day && inDate > day ? 1440 : 0);
+  const b =
+    minutes(departure || end) +
+    ((
+      outDate && day
+        ? outDate > day
+        : night && departure && arrival && departure < arrival
+    )
+      ? 1440
+      : 0);
+  const close = minutes(end) + (night ? 1440 : 0);
+  const worked = departure ? b - a : 0;
   return {
     worked,
     late: rest ? 0 : Math.max(0, a - minutes(start)),
-    early: rest || !departure ? 0 : Math.max(0, minutes(end) - b),
-    overtime: rest ? worked : Math.min(worked, Math.max(0, b - minutes(end))),
+    early: rest || !departure ? 0 : Math.max(0, close - b),
+    overtime: rest ? worked : Math.min(worked, Math.max(0, b - close)),
   };
 }
 export function punch(
   direction: string,
   old: { arrival: string; departure?: string } | undefined,
   now: string,
+  laterDate = false,
 ) {
   if (direction === "In") {
     if (old) throw Error("Already checked in today");
     return [now, null];
   }
-  if (!old || old.departure || now <= old.arrival)
+  if (!old || old.departure || (!laterDate && now <= old.arrival))
     throw Error("No earlier open check-in today");
   return [old.arrival, now];
 }

@@ -24,13 +24,25 @@ import {
 import Database from "better-sqlite3";
 import Excel from "exceljs";
 import { Windows, Synthetic, type FingerprintProvider } from "./scanner";
-import { request, dateKey, punch } from "../shared/domain";
+import { request, dateKey } from "../shared/domain";
 import { open } from "./store";
 const demo = !app.isPackaged || process.platform === "darwin";
 if (!app.requestSingleInstanceLock()) app.quit();
 else
   app.whenReady().then(() => {
-    const { log, snapshot, db, run, all, record, get, roster, report } = open(
+    const {
+      clock,
+      dashboard,
+      log,
+      snapshot,
+      db,
+      run,
+      all,
+      record,
+      get,
+      roster,
+      report,
+    } = open(
       join(
         app.getPath("userData"),
         demo ? "training.sqlite" : "attendance.sqlite",
@@ -200,18 +212,12 @@ else
             const employee = roster().find((e) => e.id === id && e.active);
             if (!id || !employee) throw Error("No active match");
             matched = id;
-            const now = new Date(),
-              day = dateKey(now),
-              time = now.toTimeString().slice(0, 5);
-            const [a, b] = punch(r.direction, get(id, day), time);
-            record(
+            const time = clock(
               id,
-              day,
-              a!,
-              b,
+              r.direction,
+              new Date(),
               method,
               demo ? "Synthetic ID matched" : "Fingerprint matched",
-              "Check-" + r.direction.toLowerCase(),
               employee.name,
               account,
             );
@@ -265,19 +271,16 @@ else
             time = now.toTimeString().slice(0, 5);
           if (!roster().some((e) => e.id === r.id && e.active))
             throw Error("Employee is inactive");
-          const [a, b] = punch(r.direction, get(r.id, today), time);
-          record(
+          return clock(
             r.id,
-            today,
-            a!,
-            b,
+            r.direction,
+            now,
             "Manual",
             r.reason,
-            "Check-" + r.direction.toLowerCase(),
             operator,
             account,
+            r.expectedDay,
           );
-          return time;
         }
         case "password": {
           if (Date.now() < retry) throw Error("Wait before trying again");
@@ -318,7 +321,7 @@ else
           return {
             people: roster(),
             backup: daily(),
-            today: report(today, "Daily"),
+            ...dashboard(),
             departments: all("SELECT * FROM departments"),
             shifts: all("SELECT * FROM shifts"),
             holidays: all("SELECT * FROM holidays ORDER BY day"),
@@ -367,7 +370,7 @@ else
           run("INSERT OR IGNORE INTO departments VALUES(?)", r.name);
           break;
         case "shift":
-          if (r.start >= r.end) throw Error("End must follow start");
+          if (r.start === r.end) throw Error("Start and end must differ");
           updateRoster(
             "INSERT OR REPLACE INTO shifts VALUES(?,?,?,?)",
             r.name,
@@ -392,6 +395,8 @@ else
             "Correction",
             operator,
             account,
+            r.inDate,
+            r.outDate,
           );
           break;
         case "message": {
@@ -424,7 +429,41 @@ else
               ),
             );
           sheet.views = [{ state: "frozen", ySplit: 1 }];
-          sheet.autoFilter = { from: "A1", to: "M1" };
+          sheet.autoFilter = {
+            from: "A1",
+            to: sheet.getCell(1, sheet.columnCount).address,
+          };
+          if (r.op === "xlsx") {
+            const summary = book.addWorksheet("Employee totals");
+            summary.addRow([
+              "ID",
+              "Employee",
+              "Days attended",
+              "Absent",
+              "Open entries",
+              "Worked (min)",
+              "Late (min)",
+              "Early (min)",
+              "Overtime (min)",
+            ]);
+            for (const id of new Set(rows.map((x) => x.id))) {
+              const group = rows.filter((x) => x.id === id);
+              const name = String(group.at(-1)!.name);
+              summary.addRow([
+                /^[=+@-]/.test(id) ? "'" + id : id,
+                /^[=+@-]/.test(name) ? "'" + name : name,
+                group.filter((x) => x.arrival).length,
+                group.filter((x) => x.status === "Absent").length,
+                group.filter((x) => x.status === "Open").length,
+                ...(["worked", "late", "early", "overtime"] as const).map((k) =>
+                  group.reduce((v, x) => v + x[k], 0),
+                ),
+              ]);
+            }
+            summary.columns.forEach((c) => (c.width = 21));
+            summary.getRow(1).font = { bold: true };
+            summary.views = [{ state: "frozen", ySplit: 1 }];
+          }
           sheet.getRow(1).height = 24;
           sheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
           sheet.getRow(1).eachCell(
@@ -477,7 +516,7 @@ else
           try {
             if (
               copy.pragma("integrity_check", { simple: true }) !== "ok" ||
-              ![1, 2, 3].includes(
+              ![1, 2, 3, 4].includes(
                 Number(copy.pragma("user_version", { simple: true })),
               ) ||
               (copy.pragma("foreign_key_check") as unknown[]).length > 0 ||
@@ -535,6 +574,9 @@ else
                   run(
                     "INSERT INTO " +
                       t +
+                      (t === "attendance" && row.length === 8
+                        ? "(id,day,arrival,departure,start,end,rest,source)"
+                        : "") +
                       " VALUES(" +
                       row.map(() => "?").join(",") +
                       ")",

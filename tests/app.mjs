@@ -314,15 +314,155 @@ test("v1 upgrade retains punches, shifts and audit across restart", () => {
         "PRAGMA user_version=1;COMMIT;",
     );
     old.exec(
-      "INSERT INTO employees VALUES('T','Demo','','General','Standard',1,'2024-01-01');INSERT INTO attendance VALUES('T','2024-01-02','09:12','17:59','09:00','18:00',0,'Manual');INSERT INTO audit(seq,id) VALUES(1,'T')",
+      "INSERT INTO employees VALUES('T','Demo','','General','Standard',1,'2024-01-01');INSERT INTO attendance(id,day,arrival,departure,start,end,rest,source) VALUES('T','2024-01-02','09:12','17:59','09:00','18:00',0,'Manual');INSERT INTO audit(seq,id) VALUES(1,'T')",
     );
     old.close();
     for (let i = 0; i < 2; i++) {
       const { db, report, all } = open(file);
       assert.equal(report("2024-01-02", "Daily")[0].late, 12);
       assert.equal(all("SELECT * FROM audit").length, 1);
-      assert.equal(db.pragma("user_version", { simple: true }), 3);
+      assert.equal(db.pragma("user_version", { simple: true }), 4);
       db.close();
+    }
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+function nightOffice() {
+  const s = open(":memory:");
+  s.run("INSERT INTO shifts VALUES('Night','21:00','06:00','')");
+  s.run(
+    "INSERT INTO employees VALUES('N','Test Night','','General','Night',1,'2023-01-01')",
+  );
+  s.snapshot(true);
+  return s;
+}
+test("New Year's Eve check-in closes on Jan 1 and belongs to December", () => {
+  const s = nightOffice();
+  try {
+    s.clock(
+      "N",
+      "In",
+      new Date("2024-12-31T21:00:00"),
+      "Manual",
+      "Holiday cover",
+      "Admin",
+      "Desk",
+    );
+    assert.equal(
+      s.dashboard(new Date("2025-01-01T04:00:00")).today[0].date,
+      "2024-12-31",
+    );
+    assert.equal(
+      s.dashboard(new Date("2025-01-01T04:00:00")).missing.length,
+      0,
+    );
+    assert.equal(
+      s.dashboard(new Date("2025-01-01T06:20:00")).missing.length,
+      1,
+    );
+    s.clock(
+      "N",
+      "Out",
+      new Date("2025-01-01T06:00:00"),
+      "Reader",
+      "Matched",
+      "Test Night",
+      "Desk",
+    );
+    const r = s.report("2024-12-01", "Monthly").at(-1);
+    assert.deepEqual(
+      [r.worked, r.late, r.early, r.overtime, r.outDate],
+      [540, 0, 0, 0, "2025-01-01"],
+    );
+    assert.equal(s.report("2025-01-01", "Daily")[0].worked, 0);
+    assert.throws(() =>
+      s.clock(
+        "N",
+        "Out",
+        new Date("2025-01-01T06:02:00"),
+        "Reader",
+        "Matched",
+        "N",
+        "Desk",
+      ),
+    );
+    assert.equal(s.all("SELECT * FROM audit").length, 2);
+  } finally {
+    s.db.close();
+  }
+});
+test("Overnight late, early, overtime, holiday and after-midnight arrival", () => {
+  const s = nightOffice();
+  try {
+    s.record("N", "2024-02-28", "21:10", "05:45", "Manual", "Correction");
+    const x = s.report("2024-02-28", "Daily")[0];
+    assert.deepEqual([x.worked, x.late, x.early, x.overtime], [515, 10, 15, 0]);
+    s.record("N", "2024-02-29", "20:50", "06:30", "Manual", "Correction");
+    assert.equal(s.report("2024-02-29", "Daily")[0].overtime, 30);
+    s.run("INSERT INTO holidays VALUES('2024-03-01','Holiday')");
+    s.record("N", "2024-03-01", "21:00", "06:00", "Manual", "Holiday");
+    assert.equal(s.report("2024-03-01", "Daily")[0].overtime, 540);
+    s.clock(
+      "N",
+      "In",
+      new Date("2024-03-03T00:30:00"),
+      "Reader",
+      "Matched",
+      "N",
+      "Desk",
+    );
+    s.clock(
+      "N",
+      "Out",
+      new Date("2024-03-03T06:00:00"),
+      "Reader",
+      "Matched",
+      "N",
+      "Desk",
+    );
+    const r = s.report("2024-03-02", "Daily")[0];
+    assert.deepEqual(
+      [r.inDate, r.outDate, r.worked, r.late],
+      ["2024-03-03", "2024-03-03", 330, 210],
+    );
+    assert.throws(() =>
+      s.record("N", "2024-03-04", "21:00", "21:00", "Manual", "Invalid"),
+    );
+    assert.throws(() =>
+      s.run("INSERT INTO shifts VALUES('Bad','21:00','21:00','')"),
+    );
+  } finally {
+    s.db.close();
+  }
+});
+test("v3 constraint upgrade retains prior attendance and holiday links", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "old-db-")),
+    file = path.join(home, "old.sqlite");
+  try {
+    const old = new (require("better-sqlite3"))(file);
+    old.exec(
+      fs
+        .readFileSync("src/main/schema.sql", "utf8")
+        .replace("start<>end", "start<end")
+        .replace(
+          /inDate TEXT[^;]*;/,
+          "PRIMARY KEY(day,id),CHECK(departure IS NULL OR departure>arrival));",
+        )
+        .replace("user_version=4", "user_version=3"),
+    );
+    old.exec(
+      "INSERT INTO employees VALUES('N','Test','','General','Standard',1,'2024-01-01');INSERT INTO attendance VALUES('N','2024-01-01','09:00','17:00','09:00','18:00',1,'Manual');INSERT INTO holiday_work VALUES('2024-01-01','N','Test day')",
+    );
+    old.close();
+    const s = open(file);
+    try {
+      assert.equal(s.report("2024-01-01", "Daily")[0].holiday, "Test day");
+      assert.equal(s.report("2024-01-01", "Daily")[0].worked, 480);
+      assert.deepEqual(s.db.pragma("foreign_key_check"), []);
+      s.run("INSERT INTO shifts VALUES('Night','21:00','06:00','')");
+    } finally {
+      s.db.close();
     }
   } finally {
     fs.rmSync(home, { recursive: true, force: true });

@@ -121,6 +121,14 @@ async function call(op, x = {}) {
     await click("Admin");
     await t.fill("[name=operator]", "Test admin");
     await t.fill("[name=password]", password);
+    await click("Show Password");
+    if ((await t.locator("[name=password]").getAttribute("type")) !== "text")
+      throw Error("Password reveal failed");
+    await click("Hide Password");
+    if (
+      (await t.locator("[name=password]").getAttribute("type")) !== "password"
+    )
+      throw Error("Password hide failed");
     await click("Sign in");
     await t.locator("tbody tr").first().waitFor();
     await snap("Holiday");
@@ -160,11 +168,22 @@ async function call(op, x = {}) {
     await click("Schedule");
     await click("Switch theme");
     await click("Add shift");
-    await snap("Shifts-v3");
-    await t.fill("dialog input[name=name]", "Evening");
+
+    await t.fill("dialog input[name=name]", "Night shift");
+    await t.fill("dialog input[name=start]", "21:00");
+    await t.fill("dialog input[name=end]", "06:00");
+    await t.getByText("Ends next day", { exact: false }).waitFor();
+    await snap("Night-shift");
+
     await t.locator("dialog footer button:last-child").click();
     await t.waitForTimeout(1200);
     if ((await call("review")).shifts.length !== 2) throw Error("shift failed");
+    if (
+      !(await call("review")).shifts.some(
+        (x) => x.start === "21:00" && x.end === "06:00",
+      )
+    )
+      throw Error("night shift missing");
     await click("Today");
     await click("Correct Asha Rao");
     await t.fill("dialog input[name=reason]", "Example correction");

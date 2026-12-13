@@ -1,4 +1,4 @@
-# Clockdesk Training 0.4.0
+# Clockdesk Training 0.5.0
 
 The preview runs locally in simulation mode. Use fictitious records only. No physical reader or Aadhaar service is needed. There is no connection to your office database.
 

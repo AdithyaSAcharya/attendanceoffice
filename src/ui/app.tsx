@@ -1,5 +1,7 @@
 import {
   Plus,
+  Eye,
+  EyeOff,
   X,
   Settings,
   Database,
@@ -28,7 +30,7 @@ import {
   ArrowLeft,
 } from "lucide-react";
 import { Button, Card, Input, NativeSelect } from "./components/ui";
-import { dateKey } from "../shared/domain";
+import { dateKey, offset, minutes } from "../shared/domain";
 import "./styles.css";
 const useView = create<{ page: string; go: (page: string) => void }>((set) => ({
   page: "Station",
@@ -106,6 +108,114 @@ function Dialog({ children, title, close }: any) {
       </header>
       {children}
     </dialog>
+  );
+}
+function PasswordField({ name, label }: { name: string; label: string }) {
+  const [visible, toggle] = useState(false);
+  useEffect(() => {
+    const mask = () => toggle(false);
+    window.addEventListener("blur", mask);
+    return () => window.removeEventListener("blur", mask);
+  }, []);
+  return (
+    <div className="space-y-1">
+      <label htmlFor={"pw-" + name}>{label}</label>
+      <div className="relative">
+        <Input
+          id={"pw-" + name}
+          className="pr-12"
+          type={visible ? "text" : "password"}
+          required
+          name={name}
+          minLength={12}
+          maxLength={128}
+        />
+        <Button
+          type="button"
+          variant="ghost"
+          aria-label={(visible ? "Hide " : "Show ") + label}
+          title={visible ? "Hide password" : "Show password"}
+          aria-pressed={visible}
+          onClick={() => toggle(!visible)}
+          className="absolute right-0 top-0 px-3"
+        >
+          {visible ? <EyeOff size={18} /> : <Eye size={18} />}
+        </Button>
+      </div>
+    </div>
+  );
+}
+function ShiftTimes({ edit }: any) {
+  const [start, A] = useState(edit.start || "09:00"),
+    [end, B] = useState(edit.end || "18:00");
+  const span = (minutes(end) - minutes(start) + 1440) % 1440;
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3">
+        <label>
+          Starts
+          <Input
+            type="time"
+            required
+            name="start"
+            value={start}
+            onChange={(e) => A(e.target.value)}
+          />
+        </label>
+        <label>
+          Ends
+          <Input
+            type="time"
+            required
+            name="end"
+            value={end}
+            onChange={(e) => B(e.target.value)}
+          />
+        </label>
+      </div>
+      <div
+        role="status"
+        className="rounded-lg bg-teal-50 p-3 text-teal-900 dark:bg-teal-950 dark:text-teal-100"
+      >
+        {!start || !end ? (
+          "Enter both times"
+        ) : span ? (
+          <>
+            <strong>
+              {end < start ? "Ends next day" : "Ends same day"} ·{" "}
+              {Math.floor(span / 60)}h {span % 60}m
+            </strong>
+            {end < start && (
+              <div className="text-xs mt-1">
+                Reports and days off use the shift start date.
+              </div>
+            )}
+          </>
+        ) : (
+          "Start and end must be different."
+        )}
+      </div>
+    </>
+  );
+}
+function NightDates({ edit }: any) {
+  const day = edit.date,
+    next = offset(day, 1);
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      {["inDate", "outDate"].map((k) => (
+        <label key={k}>
+          {k === "inDate" ? "Check-in date" : "Check-out date"}
+          <NativeSelect
+            name={k}
+            defaultValue={edit[k] || (k === "inDate" ? day : next)}
+          >
+            <option value={day}>{pretty(day)}</option>
+            <option value={next}>{pretty(next)} · next day</option>
+          </NativeSelect>
+        </label>
+      ))}
+    </div>
   );
 }
 function App() {
@@ -268,7 +378,10 @@ function App() {
     if (op === "correct") {
       v.id = edit.id;
       v.day = edit.date;
-      if (v.departure && v.departure <= v.arrival)
+      if (
+        v.departure &&
+        (v.outDate || v.day) + v.departure <= (v.inDate || v.day) + v.arrival
+      )
         return M("Check-out must be later than check-in.");
     }
     if (op === "message") v.id = edit.id;
@@ -281,20 +394,23 @@ function App() {
     type = "text",
     value = "",
     optional = false,
-  ) => (
-    <label>
-      {label}
-      <Input
-        name={key}
-        type={type}
-        required={!optional}
-        defaultValue={value}
-        minLength={type === "password" ? 12 : undefined}
-        maxLength={type === "password" ? 128 : 80}
-        max={key === "joined" ? dateKey() : undefined}
-      />
-    </label>
-  );
+  ) =>
+    type === "password" ? (
+      <PasswordField name={key} label={label} />
+    ) : (
+      <label>
+        {label}
+        <Input
+          name={key}
+          type={type}
+          required={!optional}
+          defaultValue={value}
+
+          maxLength={80}
+          max={key === "joined" ? dateKey() : undefined}
+        />
+      </label>
+    );
   const choose = (key: string, title: string, items: any[], value: string) => (
     <label>
       {title}
@@ -663,7 +779,11 @@ function App() {
                   <Grid
                     rows={db.shifts.map((v: any) => ({
                       shift: v.name,
-                      hours: v.start + " – " + v.end,
+                      hours:
+                        v.start +
+                        " – " +
+                        v.end +
+                        (v.end < v.start ? " · next day" : ""),
                       "Weekly days off":
                         weekdays
                           .filter((_, i) => v.off.includes(String(i)))
@@ -776,7 +896,15 @@ function App() {
                         const times = (s: string) => {
                           const v = JSON.parse(s);
                           return v
-                            ? v.arrival + " – " + (v.departure || "Open")
+                            ? v.arrival +
+                                (v.inDate && v.inDate !== v.day
+                                  ? " (+1)"
+                                  : "") +
+                                " – " +
+                                (v.departure || "Open") +
+                                (v.outDate && v.outDate !== v.day
+                                  ? " (+1)"
+                                  : "")
                             : "—";
                         };
                         return {
@@ -869,6 +997,7 @@ function App() {
                         action("manual", {
                           id: edit.id,
                           direction: edit.direction,
+                          expectedDay: edit.date,
                           reason: String(
                             new FormData(e.currentTarget).get("reason"),
                           ).trim(),
@@ -880,6 +1009,12 @@ function App() {
                 {kind === "manual" && (
                   <>
                     <Person x={edit} />
+                    {edit.overnight && (
+                      <p>
+                        Night shift · starts {pretty(edit.date)}, ends{" "}
+                        {pretty(offset(edit.date, 1))} at {edit.shiftEnd}
+                      </p>
+                    )}
                     {edit.holiday && (
                       <p className="text-amber-700 dark:text-amber-300">
                         Holiday · {edit.holiday}. All completed work today
@@ -911,6 +1046,12 @@ function App() {
                 {kind === "correct" && (
                   <>
                     <Person x={edit} />
+                    {edit.overnight && (
+                      <p>
+                        Night shift · starts {pretty(edit.date)}, ends{" "}
+                        {pretty(offset(edit.date, 1))} at {edit.shiftEnd}
+                      </p>
+                    )}
                     {edit.holiday && (
                       <p>
                         Holiday · {edit.holiday} · Completed hours count as
@@ -931,6 +1072,7 @@ function App() {
                         true,
                       )}
                     </div>
+                    {edit.overnight && <NightDates edit={edit} />}
                     {field("reason", "Reason for change")}
                   </>
                 )}
@@ -1022,15 +1164,7 @@ function App() {
                         defaultValue={edit.name}
                       />
                     </label>
-                    <div className="grid grid-cols-2 gap-3">
-                      {field("start", "Starts", "time", edit.start || "09:00")}
-                      {field(
-                        "end",
-                        "Ends on the same day",
-                        "time",
-                        edit.end || "18:00",
-                      )}
-                    </div>
+                    <ShiftTimes edit={edit} />
                     <fieldset>
                       <legend className="font-semibold mb-3">
                         Weekly days off
