@@ -21,7 +21,7 @@ export const pretty = (s: string) =>
     month: "short",
     year: "numeric",
   });
-const labels: Record<string, string> = {
+export const ATTENDANCE_LABELS: Record<string, string> = {
   Half: "Half day",
   Short: "Short hours",
   Lunch: "At lunch",
@@ -307,7 +307,7 @@ export function Attendance({
                 onChange={(e) => S(e.target.value)}
               >
                 <option value="All">All statuses</option>
-                {Object.entries(labels)
+                {Object.entries(ATTENDANCE_LABELS)
                   .filter(([k]) => k !== "Absent")
                   .map(([v, l]) => (
                     <option key={v} value={v}>
@@ -371,7 +371,7 @@ export function Attendance({
                         <span className={"pill " + x.status}>
                           {x.status === "Complete"
                             ? "Checked out"
-                            : labels[x.status]}
+                            : ATTENDANCE_LABELS[x.status]}
                         </span>
                         {x.holiday && (
                           <p className="text-xs mt-1 text-teal-700 dark:text-teal-300">

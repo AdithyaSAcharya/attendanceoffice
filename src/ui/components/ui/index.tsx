@@ -35,8 +35,11 @@ const field =
 export function Input({ className, ...p }: React.ComponentProps<"input">) {
   return <input className={twMerge(field, className)} {...p} />;
 }
-export function NativeSelect(p: React.ComponentProps<"select">) {
-  return <select className={twMerge(field, "w-auto")} {...p} />;
+export function NativeSelect({
+  className,
+  ...props
+}: React.ComponentProps<"select">) {
+  return <select className={twMerge(field, "w-auto", className)} {...props} />;
 }
 export function Card({ className, ...p }: React.ComponentProps<"div">) {
   return (

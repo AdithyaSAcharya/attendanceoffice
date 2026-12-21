@@ -2,7 +2,8 @@ const path = require("path"),
   fs = require("fs"),
   { chromium } = require("playwright-core");
 const dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "office-"));
-let win, handler, close;
+let win, close, copied;
+const handlers = new Map();
 const electron = {
   app: {
     requestSingleInstanceLock: () => true,
@@ -24,11 +25,17 @@ const electron = {
   },
   session: { defaultSession: { setPermissionRequestHandler() {} } },
   ipcMain: {
-    handle(_, fn) {
-      handler = fn;
+    handle(channel, fn) {
+      handlers.set(channel, fn);
+    },
+  },
+  clipboard: {
+    writeText: (text) => {
+      copied = text;
     },
   },
   safeStorage: {
+    isEncryptionAvailable: () => true,
     encryptString: (s) => Buffer.from(s),
     decryptString: (b) => b.toString(),
   },
@@ -40,8 +47,8 @@ new Function("require", "__dirname", fs.readFileSync("out/main.cjs", "utf8"))(
   (k) => (k === "electron" ? electron : require(k)),
   path.resolve("out"),
 );
-const rpc = (r) =>
-  handler(
+const rpc = (r, channel = "clock") =>
+  handlers.get(channel)(
     { sender: win.webContents, senderFrame: win.webContents.mainFrame },
     r,
   );
@@ -61,10 +68,13 @@ async function call(op, x = {}) {
     t.on("dialog", (d) => d.accept());
     t.setDefaultTimeout(15000);
     await t.exposeFunction("desktop", rpc);
-    await t.addInitScript("window.clock={invoke:r=>window.desktop(r)}");
+    await t.addInitScript(
+      "window.clock={invoke:r=>window.desktop(r),assist:r=>window.desktop(r,'clock:assist')}",
+    );
     const password = "test-office-only";
     await call("setup", { password, operator: "Test admin" });
     const day = new Date().toLocaleDateString("sv-SE");
+    await call("holiday", { day, name: "Office holiday" });
     for (let name of ["Finance", "Operations", "Sales"])
       await call("department", { name });
     for (let i = 0; i < 30; i++) {
@@ -116,7 +126,6 @@ async function call(op, x = {}) {
       end: "18:00",
       off: "",
     });
-    await call("holiday", { day, name: "Office holiday" });
     await call("enroll", { id: "T125" });
     await call("lock");
     await call("scan", { sample: "T125", direction: "In" });
@@ -209,15 +218,96 @@ async function call(op, x = {}) {
       if ((await call("review")).openBreaks.length)
         throw Error("Unresolved break");
     }
-    await click("Leave");
+    await click("Employees");
+    await click("View details for Asha Rao (T101)");
+    await t.getByRole("heading", { name: "Employee details" }).waitFor();
+    const attendance = t.getByRole("table", { name: "Daily attendance" });
+    const todayRow = attendance.locator('tr[data-date="' + day + '"]');
+    await todayRow.getByRole("cell", { name: "08:55", exact: true }).waitFor();
+    await todayRow.getByRole("cell", { name: "18:05", exact: true }).waitFor();
+    if (day.slice(5, 7) !== "01") {
+      await t.getByLabel("Attendance month").fill(day.slice(0, 4) + "-01");
+      await attendance
+        .locator('tr[data-date="' + day.slice(0, 4) + '-01-01"]')
+        .waitFor();
+      await t.getByLabel("Attendance month").fill(day.slice(0, 7));
+      await todayRow.waitFor();
+    }
+    await snap("Employee-details");
+    await click("Personal details");
+    await click("Edit details");
+    await t.getByLabel("Aadhaar number or last four digits").fill("0000");
+    await t.getByLabel("Bank account number").fill("0000012345");
+    await t.getByLabel("Bank branch name").fill("Test branch");
+    await click("Save details");
+    await t.getByText("•••• 2345", { exact: true }).waitFor();
+    await snap("Personal-details");
+    await click("Salary & payroll");
+    await t.getByRole("heading", { name: "Monthly payroll" }).waitFor();
+    await click("Add grade");
+    await t.getByLabel("Grade or designation").fill("SDE 1");
+    await t.getByLabel("Base calculation").selectOption("monthly");
+    await t.getByLabel("Monthly salary (₹)").fill("40000");
+    await click("Add rule");
+    await t.getByLabel("Rule name").fill("Fixed deduction");
+    await t
+      .getByLabel("Rule type 1", { exact: true })
+      .selectOption("deduction");
+    await t.getByLabel("Rate (₹)").fill("500");
+    await click("Save salary grade");
+    await t.getByLabel("Salary grade", { exact: true }).selectOption("SDE 1");
+    await click("Save assignment");
+    await t.getByText("₹39,500.00", { exact: true }).first().waitFor();
+    await t.getByLabel("Extra earning (₹)").fill("1000");
+    await t.getByLabel("Reason", { exact: true }).fill("Synthetic adjustment");
+    await click("Save adjustment");
+    await t.getByText("₹40,500.00", { exact: true }).first().waitFor();
+    await snap("Payroll");
+    await click("Employees");
+    await click("View details for Asha Rao (T101)");
+    await click("Leave history");
+    await click("Manage leave");
+    if (
+      (await t.getByLabel("Employee", { exact: true }).inputValue()) !== "T101"
+    )
+      throw Error("Leave page did not keep the profile employee");
+    await t.getByLabel("Search employees").fill("T125");
+    await t.getByLabel("Employee", { exact: true }).selectOption("T125");
+    await t.getByLabel("Search employees").fill("T101");
+    await t.getByLabel("Employee", { exact: true }).selectOption("T101");
+    await click("Edit allowance");
     await t.fill("[name=amount]", "12");
     await click("Save allowance");
     await t.getByText("12 paid days left").waitFor();
-    if (day.slice(5) !== "01-01") {
-      await t.fill("[name=day]", day.slice(0, 4) + "-01-01");
+
+    const leaveDay = new Date(day.slice(0, 4) + "-01-01T12:00:00");
+    if (leaveDay.getDay() === 0) leaveDay.setDate(2);
+    const bookingDate = leaveDay.toLocaleDateString("sv-SE");
+    if (bookingDate < day) {
+      await t.fill("[name=day]", bookingDate);
       await t.fill("[name=reason]", "Family event");
+      await t.getByText("1 working day · 1 paid day used").waitFor();
+      await snap("Leave-preview");
       await click("Approve leave");
       await t.getByText("11 paid days left").waitFor();
+      await t
+        .getByRole("table", { name: "Approved leave" })
+        .getByText("Family event")
+        .waitFor();
+      await click("Profile");
+      await click("Leave history");
+      await t
+        .getByRole("table", { name: "Approved leave" })
+        .getByText("Family event")
+        .waitFor();
+      await click("Manage leave");
+      await click("Cancel leave");
+      await t.locator("dialog input[name=reason]").fill("Demo cancellation");
+      await t
+        .locator("dialog")
+        .getByRole("button", { name: "Confirm cancellation", exact: true })
+        .click();
+      await t.getByText("12 paid days left").waitFor();
     }
     await snap("Leave");
     await click("Employees");
@@ -242,6 +332,69 @@ async function call(op, x = {}) {
     await t.locator("select").first().selectOption("Monthly");
     await t.getByText("Monthly register", { exact: false }).first().waitFor();
     await snap("Register");
+    await click("Month end");
+    await t.getByRole("heading", { name: "Month-end review" }).waitFor();
+    if (prior.slice(0, 4) === day.slice(0, 4) && !prior.endsWith("01-01")) {
+      if (prior.slice(0, 7) !== day.slice(0, 7))
+        await t.getByLabel("Review month").fill(prior.slice(0, 7));
+      await t
+        .getByLabel("Find records in this review")
+        .fill("Who missed check-out?");
+      await click("Find records");
+      await t
+        .getByText("Showing missing check-outs", { exact: false })
+        .waitFor({ timeout: 22000 });
+      await t.getByLabel("Find an employee", { exact: true }).fill("T102");
+      const month = await call("monthReview", { month: prior.slice(0, 7) });
+      if (
+        !month.rows.some(
+          (row) =>
+            row.date === prior &&
+            row.id === "T102" &&
+            row.flags.includes("checkOut"),
+        )
+      )
+        throw Error(
+          "Test fixture is missing the previous day's incomplete shift",
+        );
+      const reviewRow = t
+        .getByRole("table", { name: "Month-end records" })
+        .locator('tr[data-date="' + prior + '"]')
+        .filter({ hasText: "T102" });
+      await reviewRow.getByRole("button", { name: "Draft reminder" }).click();
+      await click("Draft with local AI");
+      await t
+        .getByRole("dialog")
+        .getByText(/Local AI draft|Standard draft/)
+        .waitFor({ timeout: 22000 });
+      const draft = await t.locator('textarea[name="message"]').inputValue();
+      if (!draft.includes("Dev Kumar") || !draft.includes("missing check-out"))
+        throw Error("Reminder lost the employee or attendance issue");
+      if (/[\[\]{}]/.test(draft))
+        throw Error("Reminder contains a placeholder");
+      if (
+        await t
+          .getByRole("button", { name: "Open WhatsApp", exact: true })
+          .isEnabled()
+      )
+        throw Error(
+          "A missing demo phone number should block opening WhatsApp",
+        );
+      await click("Copy draft");
+      if (copied !== draft)
+        throw Error("The clipboard differs from the reviewed draft");
+      await snap("Attendance-reminder");
+      await click("Cancel");
+      await click("Summarize for handover");
+      await t
+        .getByText("Handover summary", { exact: true })
+        .waitFor({ timeout: 22000 });
+      await snap("Month-end-review");
+      await click("Export Excel");
+      const date = prior.slice(0, 7) + "-01";
+      if (!fs.existsSync(path.join(dir, "Attendance-" + date + ".xlsx")))
+        throw Error("Month-end workbook missing");
+    }
     await click("History");
     await snap("Audit-history");
     await click("Settings");

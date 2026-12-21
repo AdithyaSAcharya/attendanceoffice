@@ -21,7 +21,7 @@ The installer stores records outside program files in Electron userData under th
 
 ## Security and operational limits
 
-- One administrator, one workstation, one interval per employee per shift start date. Multiple unpaid breaks per shift. No payroll rounding or multi-site sync. Off days count all work as overtime. Historical assignments are seeded from the available roster at upgrade, then recorded by day. Earlier unrecorded roster changes cannot be reconstructed. Same-day edits replace that day’s assignment. The first recorded punch fixes the shift times and off-day rule for that record. Missing days use the saved roster and holiday calendar. Archiving stops future absence rows.
+- One administrator, one workstation, one interval per employee per shift start date. Multiple unpaid breaks per shift. Payroll calculations use integer paise. Multi-site sync is unavailable. Off days count all work as overtime. Historical assignments are seeded from the available roster at upgrade, then recorded by day. Earlier unrecorded roster changes cannot be reconstructed. Same-day edits replace that day’s assignment. The first recorded punch fixes the shift times and off-day rule for that record. Missing days use the saved roster and holiday calendar. Archiving stops future absence rows.
 - Electron isolates the renderer. Main validates requests with Zod, uses scrypt for passwords and protects templates and backups via Electron safeStorage on Windows. The SQLite database itself and CSV/XLSX exports are not fully encrypted. Use a restricted Windows account, BitLocker, protected backup media and kiosk controls. Anyone with unrestricted access as that Windows user could read or alter records. Audit is local and not tamper-proof. Set the workstation clock and time zone correctly.
 - The local React primitives follow the shadcn/ui source pattern with Tailwind, Radix Slot and CVA. No external assets are loaded. Tests use real SQLite and ExcelJS but substitute the Electron window, dialogs and encryption API. They do not verify DPAPI, hardware or installed Windows behavior.
 - Release gates include vendor integration, supervised on-site verification, access-control and retention review, signed binaries, tested recovery and upgrade, and Windows acceptance. Enable signing and executable metadata in the release configuration before distributing broadly.
@@ -59,3 +59,20 @@ A Monday night shift ends Tuesday morning and belongs to Monday for reports, hol
 In Settings set Minimum per break (default 0 for immediate return) and Total break allowance (default 60 minutes per shift). Both use the shift start date. Lunch punches use seconds. Combined completed breaks round to the nearest minute once per shift for work and excess totals. The CSV and Excel detail sheets include exact break and excess seconds. All unpaid breaks reduce work. Excess is informational and does not cause a second deduction. An administrator warning appears when an open break reaches the allowance or scheduled shift end. An unfinished break blocks check-out until returned or corrected. No automatic punch or message is sent.
 
 Choose external folder in Settings and select a directory on the attached drive. Clockdesk creates a dedicated folder and saves one encrypted .clock file per date. While the app runs it retries missing folders every minute and updates changed copies. Use Refresh to check status. Keep the folder name and drive path stable. A disconnected drive does not receive missed dates retroactively. Stop external backups disconnects the folder and leaves its files in place. Manage free space on the drive. To restore use Settings → Choose backup and select the desired file under the original computer and OS account. Test restoration on disposable data before rollout. This is not portable recovery for loss of that OS account.
+
+## Month-end review and local assistant
+
+Open Month end and choose a month and department. Needs attention lists missing check-outs after scheduled shift end and overdue break returns. Open the existing attendance or break editor from the affected row, then export Excel or CSV from the same selection. Exports include the entire selected period and department.
+
+For optional AI wording and record search, run Ollama on the workstation in local-only mode and install the local model with ollama pull qwen3.5:2b-q4_K_M. Clockdesk calls the loopback API. The handover summary uses counts from Clockdesk, and record search chooses among the review filters. Built-in drafts and summaries are available when the model is unavailable.
+
+Select Draft reminder on an open issue, then edit or copy the draft. Open WhatsApp is available after saving a phone number for that employee. The administrator reviews and sends the message from WhatsApp.
+
+
+## Employee profiles and payroll
+
+Open Employees and select an employee to see their monthly attendance, approved leave, personal and bank details, and salary. Personal details are stored separately using the operating system encryption service, with identification and account numbers masked on screen.
+
+In Payroll choose a month, create or edit a salary grade, and assign that grade to an employee. Choose a fixed monthly, working-day, calendar-day, daily, or hourly base, then add earning and deduction rules. The breakdown uses attendance, approved leave, recorded work and overtime, and the configured late-arrival grace. Individual rate overrides and adjustments are available. Grade and assignment versions apply from the selected effective month. Current-month calculations are provisional. Configure rates and deductions according to the office's actual pay policy.
+
+Schema 7 adds personal details and payroll tables. Existing attendance, fingerprint records and older backups are retained during migration. Backups with these fields use the existing encrypted profile-specific recovery process.

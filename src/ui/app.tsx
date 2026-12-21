@@ -1,5 +1,19 @@
-import { Leave, Rules, BreakEditor, BreakWarnings } from "./Office";
-import { CalendarCheck } from "lucide-react";
+import { Payroll, type PayrollAPI } from "./Payroll";
+import type { PersonalAPI } from "./PersonalDetails";
+import { Wallet } from "lucide-react";
+import { Rules, BreakEditor, BreakWarnings } from "./Office";
+import {
+  EmployeeDetails,
+  type LoadEmployeeAttendance,
+} from "./EmployeeDetails";
+import { Leave } from "./Leave";
+import { MonthEndReview, type LoadMonthReview } from "./MonthEndReview";
+import type { MonthAssistant } from "./ReviewAssistant";
+import { MessageDraft, type Reminder } from "./MessageDraft";
+import type { AssistResult, ReviewFilter } from "../shared/monthReview";
+import type { LoadLeavePreview } from "./LeaveApproval";
+import { employeeMatches, type Employee } from "./employeeData";
+import { CalendarCheck, ClipboardCheck } from "lucide-react";
 const punchLabel = (v: string) =>
   v?.startsWith("Lunch") ? v : "Check " + v?.toLowerCase();
 import {
@@ -11,6 +25,7 @@ import {
   Database,
   SunMoon as Theme,
   CheckCircle2,
+  ChevronRight,
 } from "lucide-react";
 import { Attendance, Person, Find, pretty } from "./Attendance";
 import {
@@ -21,7 +36,7 @@ import {
   ChartColumn,
   ShieldCheck,
 } from "lucide-react";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import { create } from "zustand";
 import {
@@ -34,7 +49,12 @@ import {
   ArrowLeft,
 } from "lucide-react";
 import { Button, Card, Input, NativeSelect } from "./components/ui";
-import { dateKey, offset, minutes } from "../shared/domain";
+import {
+  dateKey,
+  offset,
+  minutes,
+  type AssistantRequest,
+} from "../shared/domain";
 import "./styles.css";
 const useView = create<{ page: string; go: (page: string) => void }>((set) => ({
   page: "Station",
@@ -45,6 +65,44 @@ const invoke = async (op: string, data = {}) => {
   if (result.error) throw Error(result.error);
   return result.value;
 };
+const personalAPI: PersonalAPI = {
+  load: (id) => invoke("personalSummary", { id }),
+  save: (id, patch) => invoke("personalSave", { id, patch }),
+};
+const payrollAPI: PayrollAPI = {
+  load: (month) => invoke("payrollReview", { month }),
+  plan: (plan) => invoke("salaryPlan", { plan }),
+  assign: (value) => invoke("salaryAssign", value),
+  adjust: (value) => invoke("salaryAdjust", value),
+};
+async function invokeAssistant<T>(
+  request: AssistantRequest,
+): Promise<AssistResult<T>> {
+  const result = await (window as any).clock.assist(request);
+  if (result.error) throw Error(result.error);
+  return result.value;
+}
+const loadMonthReview: LoadMonthReview = (scope) =>
+  invoke("monthReview", scope);
+const monthAssistant: MonthAssistant = {
+  summarize: (scope) =>
+    invokeAssistant<string>({ op: "summarizeMonth", ...scope }),
+  find: (question) =>
+    invokeAssistant<ReviewFilter | null>({ op: "findRecords", question }),
+};
+const generateReminder = (reminder: Reminder) =>
+  invokeAssistant<string>({ op: "draftReminder", ...reminder });
+
+const loadEmployeeAttendance: LoadEmployeeAttendance = (employee, month) =>
+  invoke("report", { employee, day: month + "-01", period: "Monthly" });
+const loadLeavePreview: LoadLeavePreview = (range) =>
+  invoke("leavePreview", range);
+const LEAVE_FEEDBACK: Record<string, string> = {
+  allowance: "Leave allowance updated",
+  leave: "Leave approved",
+  cancelLeave: "Leave cancelled",
+};
+
 function Grid({ rows }: { rows: any[] }) {
   return rows.length ? (
     <table className="w-full">
@@ -235,6 +293,9 @@ function App() {
   const [tab, T] = useState("Shifts"),
     [archived, archive] = useState(false);
   const [search, searchFor] = useState("");
+  const [historyQuery, setHistoryQuery] = useState("");
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState("");
+  const [leaveYear, setLeaveYear] = useState("");
   function open(p: string, v: any = {}) {
     go(p);
     archive(false);
@@ -242,9 +303,11 @@ function App() {
     M("");
     E(v);
     searchFor("");
+    setSelectedEmployeeId("");
+    setLeaveYear("");
     window.scrollTo(0, 0);
   }
-  function clear() {
+  const clear = useCallback(() => {
     D({});
     setHistoryQuery("");
     archive(false);
@@ -254,17 +317,23 @@ function App() {
     R([]);
     E({});
     A("");
+    setSelectedEmployeeId("");
+    setLeaveYear("");
     go("Station");
-  }
-  async function execute(fn: () => Promise<any>) {
-    if (busy) return;
+  }, [go]);
+  async function execute(fn: () => Promise<unknown>): Promise<boolean> {
+    if (busy) return false;
     B(true);
     M("");
     try {
       await fn();
-    } catch (e: any) {
-      M(e.message);
-      if (e.message === "Sign in again") clear();
+      return true;
+    } catch (e: unknown) {
+      const message =
+        e instanceof Error ? e.message : "Operation failed. Please try again.";
+      M(message);
+      if (message === "Sign in again") clear();
+      return false;
     } finally {
       B(false);
     }
@@ -291,7 +360,7 @@ function App() {
       invoke("lock").catch(() => {});
     }, 300000);
     return () => clearTimeout(timer);
-  }, [db]);
+  }, [db, clear]);
   useEffect(() => {
     if (!msg) return;
     const id = setTimeout(() => M(""), 6500);
@@ -338,10 +407,9 @@ function App() {
             ? "Backup restored. Sign in again."
             : op === "manual"
               ? "Manual entry recorded at " + result
-              : "Saved",
+              : (LEAVE_FEEDBACK[op] ?? "Saved"),
         );
     });
-  const [historyQuery, setHistoryQuery] = useState("");
   const kind = edit.kind;
   function show(kind: string, item: any = {}) {
     M("");
@@ -466,6 +534,8 @@ function App() {
     "Schedule",
     "Leave",
     "Reports",
+    "Month end",
+    "Payroll",
     "History",
     "Settings",
   ];
@@ -475,6 +545,8 @@ function App() {
     "Work schedule",
     "Leave management",
     "Attendance reports",
+    "Month-end review",
+    "Payroll",
     "Change history",
     "Settings",
   ];
@@ -484,6 +556,8 @@ function App() {
     CalendarDays,
     CalendarCheck,
     ChartColumn,
+    ClipboardCheck,
+    Wallet,
     History,
     Settings,
   ];
@@ -493,6 +567,8 @@ function App() {
     "Schedule",
     "Leave",
     "Reports",
+    "Month end",
+    "Payroll",
     "History",
     "Settings",
   ];
@@ -515,16 +591,15 @@ function App() {
     msg ||
     (busy &&
       (kind === "enroll" ? "Place a finger on the reader…" : "Please wait…"));
-  const people = admin
-    ? db.people.filter(
-        (e: any) =>
-          !!e.active !== archived &&
-          [e.name, e.department, e.id]
-            .join(" ")
-            .toLowerCase()
-            .includes(search.trim().toLowerCase()),
-      )
-    : [];
+  const roster: Employee[] = admin ? db.people : [];
+  const people = roster.filter(
+    (employee) =>
+      !!employee.active !== archived && employeeMatches(employee, search),
+  );
+  const selectedEmployee =
+    page === "Employees"
+      ? roster.find((employee) => employee.id === selectedEmployeeId)
+      : undefined;
   return (
     <>
       {!admin ? (
@@ -656,7 +731,11 @@ function App() {
                     dateStyle: "full",
                   })}
                 </p>
-                <h1>{headings[nav.indexOf(page)]}</h1>
+                <h1>
+                  {selectedEmployee
+                    ? "Employee details"
+                    : headings[nav.indexOf(page)]}
+                </h1>
               </div>
               {theme}
               <Button
@@ -668,12 +747,13 @@ function App() {
               >
                 <RefreshCw size={17} />
               </Button>
-              {["Attendance", "Employees"].includes(page) && (
-                <Button onClick={() => show("employee")}>
-                  <Plus size={17} />
-                  Add employee
-                </Button>
-              )}
+              {["Attendance", "Employees"].includes(page) &&
+                !selectedEmployee && (
+                  <Button onClick={() => show("employee")}>
+                    <Plus size={17} />
+                    Add employee
+                  </Button>
+                )}
             </header>
             <BreakWarnings db={db} open={show} />
             {db.externalStatus === "Unavailable" && (
@@ -695,7 +775,31 @@ function App() {
                 open={show}
               />
             )}
-            {page === "Employees" && (
+            {selectedEmployee && (
+              <EmployeeDetails
+                key={selectedEmployee.id}
+                employee={selectedEmployee}
+                data={db}
+                busy={busy}
+                loadAttendance={loadEmployeeAttendance}
+                personalAPI={personalAPI}
+                onSaved={() => void execute(refresh)}
+                onPayroll={() => {
+                  open("Payroll");
+                  setSelectedEmployeeId(selectedEmployee.id);
+                }}
+                onExpired={clear}
+                onBack={() => setSelectedEmployeeId("")}
+                onEdit={() => show("employee", selectedEmployee)}
+                onLeave={(year) => {
+                  open("Leave");
+                  setSelectedEmployeeId(selectedEmployee.id);
+                  setLeaveYear(year);
+                }}
+                onCancel={(booking) => show("cancelLeave", booking)}
+              />
+            )}
+            {page === "Employees" && !selectedEmployee && (
               <Card>
                 <header className="items-center mb-4">
                   <Find q={search} set={searchFor} />
@@ -714,8 +818,27 @@ function App() {
                   </Button>
                 </header>
                 <Grid
-                  rows={people.map((e: any) => ({
-                    employee: <Person x={e} />,
+                  rows={people.map((e) => ({
+                    employee: (
+                      <button
+                        type="button"
+                        className="flex items-center gap-2 text-left rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 hover:underline"
+                        aria-label={
+                          "View details for " + e.name + " (" + e.id + ")"
+                        }
+                        onClick={() => {
+                          setSelectedEmployeeId(e.id);
+                          window.scrollTo(0, 0);
+                        }}
+                      >
+                        <Person x={e} />
+                        <ChevronRight
+                          size={15}
+                          aria-hidden="true"
+                          className="shrink-0 text-teal-600"
+                        />
+                      </button>
+                    ),
                     shift: e.shift,
                     joined: pretty(e.joined),
                     actions: (
@@ -1009,8 +1132,61 @@ function App() {
                 </div>
               </Card>
             )}
+            {page === "Payroll" && (
+              <Payroll
+                api={payrollAPI}
+                initialEmployee={selectedEmployeeId}
+                onExpired={clear}
+                onSaved={() => void execute(refresh)}
+                revision={db}
+              />
+            )}
+            {page === "Month end" && (
+              <MonthEndReview
+                departments={db.departments}
+                revision={db}
+                busy={busy}
+                loadReview={loadMonthReview}
+                assistant={monthAssistant}
+                onExpired={clear}
+                onExport={(format, scope) =>
+                  action(format, {
+                    day: scope.month + "-01",
+                    department: scope.department,
+                    period: "Monthly",
+                  })
+                }
+                onCorrect={(row) => show("correct", row)}
+                onBreak={(row) => show("lunch", row)}
+                onDraft={(row, issue) => {
+                  const person = roster.find(
+                    (entry) => entry.id === row.id && entry.active,
+                  );
+                  if (person)
+                    show("message", {
+                      ...person,
+                      reminder: { id: row.id, day: row.date, issue },
+                    });
+                  else M("Choose an active employee for a reminder.");
+                }}
+              />
+            )}
             {page === "Leave" && (
-              <Leave {...{ db, action, busy }} open={show} />
+              <Leave
+                data={db}
+                initialEmployee={selectedEmployeeId}
+                initialYear={leaveYear}
+                busy={busy}
+                loadPreview={loadLeavePreview}
+                onExpired={clear}
+                onProfile={(id) => {
+                  open("Employees");
+                  setSelectedEmployeeId(id);
+                }}
+                onApprove={(request) => action("leave", request)}
+                onAllowance={(request) => action("allowance", request)}
+                onCancel={(booking) => show("cancelLeave", booking)}
+              />
             )}
             {page === "Settings" && (
               <>
@@ -1246,30 +1422,14 @@ function App() {
                   </>
                 )}
                 {kind === "message" && (
-                  <>
-                    <Person x={edit} />
-                    <label>
-                      Message
-                      <textarea
-                        name="message"
-                        maxLength={500}
-                        required
-                        className="border rounded-lg bg-transparent p-3 text-sm"
-                        rows={4}
-                        defaultValue={
-                          "Hello " +
-                          edit.name +
-                          ", please check your attendance for " +
-                          pretty(dateKey()) +
-                          "."
-                        }
-                      />
-                    </label>
-                    <p>
-                      Opens WhatsApp with this draft. You decide when to send
-                      it.
-                    </p>
-                  </>
+                  <MessageDraft
+                    key={edit.id + (edit.reminder?.day ?? "")}
+                    person={edit}
+                    reminder={edit.reminder}
+                    generate={generateReminder}
+                    copy={(text) => invoke("copyDraft", { text })}
+                    onExpired={clear}
+                  />
                 )}
                 {kind === "shift" && (
                   <>
@@ -1336,7 +1496,9 @@ function App() {
                   <Button type="button" variant="ghost" onClick={close}>
                     Cancel
                   </Button>
-                  <Button disabled={busy}>
+                  <Button
+                    disabled={busy || (kind === "message" && !edit.phone)}
+                  >
                     {kind === "manual"
                       ? "Confirm " +
                         punchLabel(edit.direction)

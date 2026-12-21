@@ -1,0 +1,268 @@
+import { useState } from "react";
+import { currency, toPaise } from "./SalaryPlanForm";
+import { Button, Card, Input, NativeSelect } from "./components/ui";
+import {
+  componentBases,
+  type Adjustment,
+  type PayrollEmployee,
+  type SalaryAssignment,
+  type SalaryPlan,
+} from "../shared/payroll";
+
+export function SalaryEmployee({
+  employee,
+  plans,
+  month,
+  busy,
+  assign,
+  adjust,
+}: {
+  employee: PayrollEmployee;
+  plans: SalaryPlan[];
+  month: string;
+  busy: boolean;
+  assign: (value: SalaryAssignment) => Promise<boolean>;
+  adjust: (value: Adjustment) => Promise<boolean>;
+}) {
+  const [grade, setGrade] = useState(employee.assignment?.grade ?? "");
+  const [override, setOverride] = useState(
+    employee.assignment?.rate != null
+      ? String(employee.assignment.rate / 100)
+      : "",
+  );
+  const [earning, setEarning] = useState(
+    String((employee.adjustment?.earning ?? 0) / 100),
+  );
+  const [deduction, setDeduction] = useState(
+    String((employee.adjustment?.deduction ?? 0) / 100),
+  );
+  const [reason, setReason] = useState(employee.adjustment?.reason ?? "");
+  const f = employee.facts;
+  const calc = employee.calculation;
+  const plan = plans.find((item) => item.grade === grade);
+  const metrics = [
+    ["Working days in month", f.workingDays],
+    ["Payable working days", f.payableDays],
+    ["Payable calendar days", f.payableCalendarDays],
+    ["Completed work hours", (f.workedMinutes / 60).toFixed(2)],
+    ["Late arrivals", f.lateDays],
+    ["Late minutes", f.lateMinutes],
+    ["Absent days", f.absentDays],
+    ["Unpaid leave days", f.unpaidLeaveDays],
+    ["Paid leave days", f.paidLeaveDays],
+    ["Overtime hours", (f.overtimeMinutes / 60).toFixed(2)],
+    ["Pending / open days", f.incompleteDays],
+  ];
+  return (
+    <div className="space-y-4">
+      <Card className="space-y-4">
+        <div>
+          <h2>
+            {employee.name} · {employee.id}
+          </h2>
+          <p>
+            {employee.assignment
+              ? "Assigned to " +
+                employee.assignment.grade +
+                " since " +
+                employee.assignment.effective
+              : "No salary grade assigned"}
+          </p>
+        </div>
+        <form
+          className="grid grid-cols-[1fr_1fr_auto] gap-3 items-end"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void assign({
+              id: employee.id,
+              effective: month,
+              grade,
+              rate: override === "" ? null : toPaise(override),
+            });
+          }}
+        >
+          <label>
+            Salary grade
+            <NativeSelect
+              required
+              className="w-full"
+              aria-label="Salary grade"
+              value={grade}
+              onChange={(event) => setGrade(event.target.value)}
+            >
+              <option value="">Choose grade</option>
+              {plans.map((item) => (
+                <option key={item.grade} value={item.grade}>
+                  {item.grade}
+                </option>
+              ))}
+            </NativeSelect>
+          </label>
+          <label>
+            Individual rate override (₹)
+            <Input
+              type="number"
+              min="0"
+              step="0.01"
+              value={override}
+              placeholder={
+                plan ? currency(plan.rate) + " grade rate" : "Use grade rate"
+              }
+              onChange={(event) => setOverride(event.target.value)}
+            />
+          </label>
+          <Button type="submit" disabled={busy || !grade}>
+            Save assignment
+          </Button>
+        </form>
+        <p className="text-xs">
+          Leave the override empty to use the grade’s rate. Assignment changes
+          take effect from {month}.
+        </p>
+      </Card>
+      {calc && (
+        <>
+          <div className="grid grid-cols-3 gap-3">
+            {(
+              [
+                ["Gross earnings", calc.gross],
+                ["Total deductions", calc.deductions],
+                ["Net salary", calc.net],
+              ] as const
+            ).map(([label, amount]) => (
+              <Card
+                key={label}
+                className={label === "Net salary" ? "border-teal-500" : ""}
+              >
+                <p>{label}</p>
+                <div className="text-xl font-semibold mt-1">
+                  {currency(amount)}
+                </div>
+              </Card>
+            ))}
+          </div>
+          <Card className="space-y-3">
+            <h2>Attendance inputs</h2>
+            <dl className="grid grid-cols-2 md:grid-cols-4 gap-4">
+              {metrics.map(([label, value]) => (
+                <div key={label}>
+                  <dt className="text-xs text-slate-500">{label}</dt>
+                  <dd className="font-semibold mt-1">{value}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="text-xs">
+              Full completed shifts count as 1 day, half shifts as 0.5, and
+              approved paid leave as 1. Short shifts, absence, unpaid leave and
+              unresolved shifts contribute 0 working days. Calendar pay also
+              credits scheduled days off in employment. Hourly pay uses
+              completed work time after breaks.
+            </p>
+          </Card>
+          <Card className="space-y-4">
+            <h2>Salary breakdown</h2>
+            <table className="w-full">
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th>Calculation</th>
+                  <th>Quantity</th>
+                  <th>Rate</th>
+                  <th>Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                {calc.lines.map((line, index) => (
+                  <tr key={index}>
+                    <td>
+                      {line.name}
+                      <div className="text-xs text-slate-500">
+                        {line.kind === "earning" ? "Earning" : "Deduction"}
+                      </div>
+                    </td>
+                    <td>{line.basis}</td>
+                    <td>
+                      {line.basis === componentBases.percent
+                        ? currency(line.quantity * 100)
+                        : Number(line.quantity.toFixed(3))}
+                    </td>
+                    <td>
+                      {line.basis === componentBases.percent
+                        ? line.rate / 100 + "%"
+                        : currency(line.rate)}
+                    </td>
+                    <td
+                      className={
+                        line.kind === "deduction" ? "text-red-600" : ""
+                      }
+                    >
+                      {line.kind === "deduction" ? "−" : ""}
+                      {currency(line.amount)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <form
+              className="border-t pt-3 space-y-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void adjust({
+                  id: employee.id,
+                  month,
+                  earning: toPaise(earning),
+                  deduction: toPaise(deduction),
+                  reason,
+                });
+              }}
+            >
+              <div>
+                <h3 className="font-semibold">Individual monthly adjustment</h3>
+                <p>
+                  Add a one-time bonus, reimbursement, or deduction for this
+                  employee.
+                </p>
+              </div>
+              <div className="grid grid-cols-[1fr_1fr_1.5fr_auto] gap-2 items-end">
+                <label>
+                  Extra earning (₹)
+                  <Input
+                    required
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={earning}
+                    onChange={(event) => setEarning(event.target.value)}
+                  />
+                </label>
+                <label>
+                  Extra deduction (₹)
+                  <Input
+                    required
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={deduction}
+                    onChange={(event) => setDeduction(event.target.value)}
+                  />
+                </label>
+                <label>
+                  Reason
+                  <Input
+                    required={Number(earning) > 0 || Number(deduction) > 0}
+                    maxLength={80}
+                    value={reason}
+                    onChange={(event) => setReason(event.target.value)}
+                  />
+                </label>
+                <Button disabled={busy} type="submit">
+                  Save adjustment
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </>
+      )}
+    </div>
+  );
+}

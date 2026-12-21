@@ -24,9 +24,14 @@ function bundle(entry, extra = {}) {
   );
   return m.exports;
 }
-const { days, totals, dateKey, punch, request } = bundle(
+const { days, totals, dateKey, punch, request, formatOverdueMinutes } = bundle(
   "src/shared/domain.ts",
 );
+test("Overdue times display readable days and hours", () => {
+  assert.equal(formatOverdueMinutes(51748), "35d 22h 28m");
+  assert.equal(formatOverdueMinutes(61), "1h 1m");
+  assert.equal(formatOverdueMinutes(17), "17 min");
+});
 test("leap month, Monday weeks and year boundary", () => {
   assert.equal(days("2024-02-01", "Monthly").length, 29);
   assert.equal(days("2025-01-01", "Weekly")[0], "2024-12-30");
@@ -60,7 +65,8 @@ test("Windows provider fails closed", async () => {
   await assert.rejects(reader.identify(new Map()));
 });
 test("IPC, persistence, synthetic enrollment, export and recovery", async () => {
-  let handler, win, close;
+  let win, close;
+  const handlers = new Map();
   const electron = {
     app: {
       requestSingleInstanceLock: () => true,
@@ -82,11 +88,12 @@ test("IPC, persistence, synthetic enrollment, export and recovery", async () => 
     },
     session: { defaultSession: { setPermissionRequestHandler() {} } },
     ipcMain: {
-      handle(_, fn) {
-        handler = fn;
+      handle(channel, fn) {
+        handlers.set(channel, fn);
       },
     },
     safeStorage: {
+      isEncryptionAvailable: () => true,
       encryptString: (s) => Buffer.from(s),
       decryptString: (b) => b.toString(),
     },
@@ -108,8 +115,8 @@ test("IPC, persistence, synthetic enrollment, export and recovery", async () => 
     await Promise.resolve();
   };
   await start();
-  const call = async (op, data = {}) => {
-    const res = await handler(
+  const call = async (op, data = {}, channel = "clock") => {
+    const res = await handlers.get(channel)(
       { sender: win.webContents, senderFrame: win.webContents.mainFrame },
       { op, ...data },
     );
@@ -118,6 +125,37 @@ test("IPC, persistence, synthetic enrollment, export and recovery", async () => 
   };
   try {
     await assert.rejects(call("review"));
+    const today = dateKey();
+    for (const [op, data] of [
+      ["personalSummary", { id: "TEST01" }],
+      ["personalSave", { id: "TEST01", patch: { aadhaar: "0000" } }],
+      ["payrollReview", { month: today.slice(0, 7) }],
+    ])
+      await assert.rejects(call(op, data), /Sign in again/);
+    await assert.rejects(
+      call("monthReview", { month: today.slice(0, 7) }),
+      /Sign in again/,
+    );
+    await assert.rejects(
+      call("findRecords", { question: "Late arrivals" }, "clock:assist"),
+      /Sign in again/,
+    );
+    assert.deepEqual(await handlers.get("clock:assist")({ sender: {} }, {}), {
+      error: "Access denied",
+    });
+    await assert.rejects(
+      call("leavePreview", {
+        id: "TEST01",
+        day: today,
+        until: today,
+        kind: "Annual",
+      }),
+      /Sign in again/,
+    );
+    await assert.rejects(
+      call("report", { employee: "TEST01", day: today, period: "Monthly" }),
+      /Sign in again/,
+    );
     const auth = { operator: "Office admin", password: "synthetic-only-098" };
     await call("setup", auth);
     await assert.rejects(call("setup", auth));
@@ -250,6 +288,87 @@ test("IPC, persistence, synthetic enrollment, export and recovery", async () => 
     await call("disconnect");
     assert.equal((await call("review")).externalStatus, "");
     assert.ok(fs.existsSync(target));
+    const month = day.slice(0, 7);
+    await assert.rejects(
+      call("personalSave", { id, patch: { aadhaar: "000000000000" } }),
+      /consent/,
+    );
+    await assert.rejects(call("personalSave", { id, patch: { pan: "BAD" } }));
+    assert.deepEqual(
+      await call("personalSave", {
+        id,
+        patch: {
+          aadhaar: "0000",
+          bankAccount: "0000012345",
+          ifsc: "TEST0000000",
+          branch: "Training Branch",
+        },
+      }),
+      {
+        aadhaar: "•••• 0000",
+        bankAccount: "•••• 2345",
+        ifsc: "TEST0000000",
+        branch: "Training Branch",
+      },
+    );
+    await call("personalSave", { id, patch: { branch: "Synthetic Branch" } });
+    assert.equal(
+      (await call("personalSummary", { id })).bankAccount,
+      "•••• 2345",
+    );
+    assert(!JSON.stringify(await call("review")).includes("0000012345"));
+    assert(!JSON.stringify(await call("review")).includes("Synthetic Branch"));
+    await call("salaryPlan", {
+      plan: {
+        grade: "SDE 1",
+        effective: month,
+        basis: "monthly",
+        rate: 4000000,
+        components: [
+          { name: "Allowance", kind: "earning", basis: "percent", rate: 1000 },
+          {
+            name: "Overtime",
+            kind: "earning",
+            basis: "overtimeHours",
+            rate: 10000,
+          },
+          { name: "Deduction", kind: "deduction", basis: "fixed", rate: 50000 },
+        ],
+      },
+    });
+    await assert.rejects(
+      call("salaryAssign", {
+        id,
+        effective: month,
+        grade: "Missing",
+        rate: null,
+      }),
+      /Choose a salary grade/,
+    );
+    await call("salaryAssign", {
+      id,
+      effective: month,
+      grade: "SDE 1",
+      rate: 5000000,
+    });
+    await call("salaryAdjust", {
+      id,
+      month,
+      earning: 20000,
+      deduction: 10000,
+      reason: "Synthetic adjustment",
+    });
+    const salary = (await call("payrollReview", { month })).employees.find(
+      (item) => item.id === id,
+    );
+    assert.equal(salary.calculation.lines[0].amount, 5000000);
+    assert.equal(salary.calculation.lines[1].amount, 500000);
+    assert.equal(
+      salary.calculation.lines[2].amount,
+      Math.round((565 / 60) * 10000),
+    );
+    assert.equal(salary.calculation.deductions, 60000);
+    assert.equal(salary.calculation.net, salary.calculation.gross - 60000);
     await call("backup");
     await call("archive", { id });
     assert.equal((await call("review")).audit[0].action, "Fingerprint removed");
@@ -286,6 +405,21 @@ test("IPC, persistence, synthetic enrollment, export and recovery", async () => 
       (await call("report", { day, employee: id, period: "Daily" }))[0].worked,
       565,
     );
+    assert.equal(
+      (await call("personalSummary", { id })).branch,
+      "Synthetic Branch",
+    );
+    assert.equal(
+      (await call("payrollReview", { month })).employees.find(
+        (item) => item.id === id,
+      ).calculation.net,
+      salary.calculation.net,
+    );
+    await call("personalSave", { id, patch: { bankAccount: "" } });
+    assert.equal(
+      (await call("personalSummary", { id })).bankAccount,
+      undefined,
+    );
     const restoredAudit = (await call("review")).audit;
     assert.equal(restoredAudit.at(-1).actor, "Office admin");
     const legacy = new (require("better-sqlite3"))(
@@ -299,6 +433,8 @@ test("IPC, persistence, synthetic enrollment, export and recovery", async () => 
     assert.equal(await call("restore"), "restored");
     await call("login", auth);
     assert.equal((await call("review")).audit.at(-1).actor, null);
+    assert.deepEqual(await call("personalSummary", { id }), {});
+    assert.equal((await call("payrollReview", { month })).plans.length, 0);
     fs.writeFileSync(copy, "malformed");
     await assert.rejects(call("restore"));
     assert.equal((await call("review")).people.length, 2);
@@ -394,7 +530,7 @@ test("v1 upgrade retains punches, shifts and audit across restart", () => {
       const { db, report, all } = open(file);
       assert.equal(report("2024-01-02", "Daily")[0].late, 12);
       assert.equal(all("SELECT * FROM audit").length, 1);
-      assert.equal(db.pragma("user_version", { simple: true }), 6);
+      assert.equal(db.pragma("user_version", { simple: true }), 7);
       db.close();
     }
   } finally {
@@ -522,7 +658,7 @@ test("v3 constraint upgrade retains prior attendance and holiday links", () => {
           /inDate TEXT[^;]*;/,
           "PRIMARY KEY(day,id),CHECK(departure IS NULL OR departure>arrival));",
         )
-        .replace("user_version=6", "user_version=3"),
+        .replace("user_version=7", "user_version=3"),
     );
     old.exec(
       "INSERT INTO employees VALUES('N','Test','','General','Standard',1,'2024-01-01');INSERT INTO attendance VALUES('N','2024-01-01','09:00','17:00','09:00','18:00',1,'Manual');INSERT INTO holiday_work VALUES('2024-01-01','N','Test day')",
@@ -589,9 +725,27 @@ test("Leave skips holidays and weekly offs, respects balance, rolls back and ref
       day: "2024-01-06",
       until: "2024-01-09",
     };
-    assert.throws(() => save(booking));
+    const preview = s.previewLeave({ ...booking, id: "N" });
+    assert.deepEqual(preview, {
+      dates: ["2024-01-06", "2024-01-09"],
+      skipped: 2,
+      charge: 2,
+      remaining: -1,
+    });
+    assert.deepEqual(s.previewLeave({ ...booking, id: "N", kind: "Unpaid" }), {
+      dates: preview.dates,
+      skipped: 2,
+      charge: 0,
+      remaining: 1,
+    });
+    assert.equal(s.all("SELECT * FROM leaves").length, 0);
+    assert.throws(() => save(booking), /Insufficient paid leave/);
     assert.equal(s.all("SELECT * FROM leaves").length, 0);
     save({ ...booking, until: "2024-01-08" });
+    assert.throws(
+      () => s.previewLeave({ ...booking, id: "N" }),
+      /Attendance or leave exists/,
+    );
     assert.throws(() =>
       s.record("N", booking.day, "21:00", null, "Manual", "Conflict"),
     );
@@ -769,4 +923,205 @@ test("Legacy v5 lunches migrate exactly once", () => {
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("Month-end review waits for overnight shift end and counts overlapping issues once", () => {
+  const { monthReview } = bundle("src/shared/monthReview.ts");
+  const night = {
+    id: "DEMO01",
+    date: "2024-01-31",
+    shiftEnd: "06:00",
+    overnight: true,
+    arrival: "21:00",
+    departure: "",
+    status: "Lunch",
+    returnDue: +new Date("2024-02-01T05:50"),
+    leaveType: "",
+    excessMinutes: 0,
+    late: 0,
+    overtime: 0,
+    worked: 0,
+  };
+  const off = {
+    ...night,
+    id: "DEMO02",
+    arrival: "",
+    status: "Off",
+    returnDue: 0,
+  };
+  const pending = monthReview([night, off], new Date("2024-02-01T05:45"));
+  assert.equal(pending.counts.attention, 0);
+  const breakOnly = monthReview([night, off], new Date("2024-02-01T05:55"));
+  assert.equal(breakOnly.counts.checkOut, 0);
+  assert.equal(breakOnly.counts.breakReturn, 1);
+  const ended = monthReview([night, off], new Date("2024-02-01T06:01"));
+  assert.deepEqual(
+    [
+      ended.counts.checkOut,
+      ended.counts.breakReturn,
+      ended.counts.attention,
+      ended.employees,
+    ],
+    [1, 1, 1, 2],
+  );
+  assert.deepEqual(ended.rows[1].flags, ["all"]);
+});
+
+test("Local assistant grounds summaries, excludes recipient data, and falls back offline", async (t) => {
+  const { draftReminder, findRecords, summarizeMonth } = bundle(
+    "src/main/assistant.ts",
+  );
+  const signal = new AbortController().signal;
+  let offline = false;
+  let placeholder = false;
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(new URL(url).hostname, "127.0.0.1");
+    assert.equal(options.redirect, "error");
+    if (offline) return new Response(null, { status: 503 });
+    if (url.endsWith("/api/tags"))
+      return Response.json({
+        models: [{ name: "qwen3.5:2b-q4_K_M", size: 1024 }],
+      });
+    const body = JSON.parse(options.body);
+    calls.push(body);
+    const text = body.format.properties.filter
+      ? {
+          filter: body.messages[1].content.includes("Alice")
+            ? null
+            : "checkOut",
+        }
+      : {
+          text: body.messages[1].content.includes("what time you left")
+            ? placeholder
+              ? "Could you confirm what time you left on [date]?"
+              : "Could you confirm when you left?"
+            : "Verify missing check-outs before handing over the attendance records.",
+        };
+    return Response.json({ message: { content: JSON.stringify(text) } });
+  });
+  const draft = await draftReminder(
+    "Demo Recipient",
+    "2024-01-31",
+    "checkOut",
+    signal,
+  );
+  assert.equal(draft.source, "local-ai");
+  assert.match(draft.value, /Demo Recipient.*31 January 2024/);
+  assert.doesNotMatch(JSON.stringify(calls[0]), /Demo Recipient/);
+  placeholder = true;
+  const safeDraft = await draftReminder(
+    "Demo Recipient",
+    "2024-01-31",
+    "checkOut",
+    signal,
+  );
+  assert.equal(safeDraft.source, "built-in");
+  assert.doesNotMatch(safeDraft.value, /\[date\]/);
+  assert.deepEqual(await findRecords("Who forgot to clock out?", signal), {
+    value: "checkOut",
+    source: "local-ai",
+  });
+  assert.equal((await findRecords("Was Alice late?", signal)).value, null);
+  assert.equal(
+    (await findRecords("Who missed check-out yesterday?", signal)).value,
+    null,
+  );
+  const review = {
+    counts: {
+      checkOut: 2,
+      breakReturn: 0,
+      excessBreak: 1,
+      late: 3,
+      absent: 0,
+      leave: 1,
+    },
+  };
+  const summary = await summarizeMonth(review, signal);
+  assert.match(summary.value, /2 missing check-outs.*3 late arrivals/);
+  assert.equal(summary.source, "local-ai");
+
+  offline = true;
+  assert.equal(
+    (await draftReminder("Demo Recipient", "2024-01-31", "breakReturn", signal))
+      .source,
+    "built-in",
+  );
+  assert.deepEqual(await findRecords("Show late arrivals", signal), {
+    value: "late",
+    source: "built-in",
+  });
+  assert.match(
+    (await summarizeMonth(review, signal)).value,
+    /2 missing check-outs/,
+  );
+});
+
+test("Payroll calculation bases and attendance rules use integer paise", () => {
+  const { calculatePay } = bundle("src/shared/payroll.ts");
+  const facts = {
+    calendarDays: 31,
+    workingDays: 26,
+    activeDays: 31,
+    payableDays: 20.5,
+    payableCalendarDays: 25.5,
+    workedMinutes: 9000,
+    overtimeMinutes: 90,
+    lateMinutes: 35,
+    lateDays: 2,
+    absentDays: 3,
+    unpaidLeaveDays: 1,
+    paidLeaveDays: 2,
+    incompleteDays: 1,
+  };
+  const plan = {
+    grade: "SDE 2",
+    effective: "2026-12",
+    basis: "working",
+    rate: 5200000,
+    components: [],
+  };
+  const assignment = {
+    id: "TEST",
+    grade: plan.grade,
+    effective: plan.effective,
+    rate: null,
+  };
+  assert.equal(calculatePay(plan, assignment, facts).net, 4100000);
+  assert.equal(
+    calculatePay(
+      { ...plan, basis: "calendar", rate: 3100000 },
+      assignment,
+      facts,
+    ).net,
+    2550000,
+  );
+  assert.equal(
+    calculatePay({ ...plan, basis: "daily", rate: 200000 }, assignment, facts)
+      .net,
+    4100000,
+  );
+  assert.equal(
+    calculatePay({ ...plan, basis: "hourly", rate: 30000 }, assignment, facts)
+      .net,
+    4500000,
+  );
+  const rules = [
+    { name: "OT", kind: "earning", basis: "overtimeHours", rate: 15000 },
+    { name: "Late", kind: "deduction", basis: "lateDays", rate: 10000 },
+    {
+      name: "Unpaid",
+      kind: "deduction",
+      basis: "unpaidLeaveDays",
+      rate: 50000,
+    },
+  ];
+  const result = calculatePay(
+    { ...plan, components: rules },
+    assignment,
+    facts,
+  );
+  assert.equal(result.gross, 4122500);
+  assert.equal(result.deductions, 70000);
+  assert.equal(result.net, 4052500);
 });

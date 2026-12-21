@@ -1,7 +1,12 @@
 import React, { useState } from "react";
 import { Button, Card, Input, NativeSelect } from "./components/ui";
-import { dateKey, days, codes, register } from "../shared/domain";
-import { CalendarDays } from "lucide-react";
+import {
+  dateKey,
+  days,
+  codes,
+  register,
+  formatOverdueMinutes,
+} from "../shared/domain";
 
 function submit(fn: (v: any) => void) {
   return (e: React.FormEvent<HTMLFormElement>) => {
@@ -60,188 +65,6 @@ export function Rules({ db, action, busy }: any) {
         or the shift ends.
       </p>
     </Card>
-  );
-}
-export function Leave({ db, action, busy, open }: any) {
-  const people = db.people.filter((p: any) => p.active),
-    today = dateKey();
-  const [id, set] = useState(people[0]?.id || ""),
-    [year, Y] = useState(today.slice(0, 4)),
-    [start, D] = useState(today);
-  const booked = db.leaves.filter((l: any) => l.day.startsWith(year));
-  const balance = (key: string) => {
-    const allowance =
-      db.allowances.find((a: any) => a.year === year && a.id === key)?.amount ||
-      0;
-    const used = booked.filter(
-      (l: any) => l.id === key && l.kind !== "Unpaid",
-    ).length;
-    return { allowance, used, left: allowance - used };
-  };
-  const b = balance(id);
-  return (
-    <>
-      <Card>
-        <div className="flex items-end flex-wrap gap-4">
-          <label>
-            Employee
-            <NativeSelect value={id} onChange={(e) => set(e.target.value)}>
-              {people.map((p: any) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} · {p.id}
-                </option>
-              ))}
-            </NativeSelect>
-          </label>
-          <label>
-            Year
-            <NativeSelect
-              value={year}
-              onChange={(e) => {
-                Y(e.target.value);
-                D(e.target.value + "-01-01");
-              }}
-            >
-              {Array.from(
-                new Set([
-                  +today.slice(0, 4) - 1,
-                  +today.slice(0, 4),
-                  +today.slice(0, 4) + 1,
-                  ...db.leaves.map((l: any) => +l.day.slice(0, 4)),
-                ]),
-              ).map((y) => (
-                <option key={y}>{y}</option>
-              ))}
-            </NativeSelect>
-          </label>
-          <form
-            className="flex items-end gap-3"
-            key={id + year + b.allowance}
-            onSubmit={submit((v) =>
-              action("allowance", { id, year, amount: +v.amount }),
-            )}
-          >
-            <label>
-              Paid days per year
-              <Input
-                name="amount"
-                type="number"
-                min="0"
-                max="366"
-                defaultValue={b.allowance}
-                required
-              />
-            </label>
-            <Button disabled={busy || !id} variant="outline">
-              Save allowance
-            </Button>
-          </form>
-        </div>
-        <div className="mt-5 rounded-lg bg-teal-50 dark:bg-teal-950 px-4 py-3 flex items-center gap-3">
-          <CalendarDays size={20} />
-          <strong>{b.left} paid days left</strong>
-          <span>
-            {" "}
-            · {b.used} booked of {b.allowance}
-          </span>
-        </div>
-      </Card>
-      <Card>
-        <h2>Approve leave</h2>
-        <p>
-          Annual, sick and casual leave share the paid balance. Holidays and
-          weekly days off are skipped.
-        </p>
-        <form
-          key={id + year}
-          className="mt-4 flex flex-wrap gap-3 items-end"
-          onSubmit={submit((v) => action("leave", { id, ...v }))}
-        >
-          <label>
-            Type
-            <NativeSelect name="kind">
-              {["Annual", "Sick", "Casual", "Unpaid"].map((k) => (
-                <option key={k}>{k}</option>
-              ))}
-            </NativeSelect>
-          </label>
-          <label>
-            From
-            <Input
-              type="date"
-              name="day"
-              min={year + "-01-01"}
-              max={year + "-12-31"}
-              value={start}
-              onChange={(e) => D(e.target.value)}
-              required
-            />
-          </label>
-          <label>
-            Through
-            <Input
-              type="date"
-              name="until"
-              key={start}
-              min={start}
-              max={year + "-12-31"}
-              defaultValue={start}
-              required
-            />
-          </label>
-          <label className="grow">
-            Reason
-            <Input
-              name="reason"
-              placeholder="Brief reason"
-              required
-              maxLength={80}
-            />
-          </label>
-          <Button disabled={busy || !id}>Approve leave</Button>
-        </form>
-      </Card>
-      <Card>
-        <h2>Approved dates · {year}</h2>
-        {!booked.length ? (
-          <p>No leave booked this year.</p>
-        ) : (
-          <div className="overflow-auto max-h-72">
-            <table className="w-full">
-              <thead>
-                <tr>
-                  {["Employee", "Date", "Type", "Reason", ""].map((k) => (
-                    <th key={k}>{k}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {booked.map((l: any) => (
-                  <tr key={l.id + l.day}>
-                    <td>
-                      {db.people.find((p: any) => p.id === l.id)?.name} · {l.id}
-                    </td>
-                    <td>{l.day}</td>
-                    <td>{l.kind}</td>
-                    <td>{l.reason}</td>
-                    <td>
-                      <Button
-                        variant="ghost"
-                        onClick={() =>
-                          open("cancelLeave", { id: l.id, day: l.day })
-                        }
-                      >
-                        Cancel leave
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
-    </>
   );
 }
 export function Register({ rows, day }: any) {
@@ -325,7 +148,7 @@ export function BreakWarnings({ db, open }: any) {
           </strong>
           <span className="mr-auto">
             Out since {b.lunchStart.replace("T", " ")} ·{" "}
-            {Math.floor((now - b.returnDue) / 60000)} min overdue
+            {formatOverdueMinutes((now - b.returnDue) / 60000)} overdue
           </span>
           <Button variant="ghost" onClick={() => open("lunch", b)}>
             Review break

@@ -1,5 +1,6 @@
 import Database from "better-sqlite3";
 import schema from "./schema.sql";
+import type { PayrollFacts } from "../shared/payroll";
 import {
   dateKey,
   days,
@@ -7,10 +8,12 @@ import {
   offset,
   minutes,
   punch,
+  type LeavePreview,
+  type LeaveRange,
 } from "../shared/domain";
 export function open(path: string) {
   const db = new Database(path);
-  if (Number(db.pragma("user_version", { simple: true })) > 6)
+  if (Number(db.pragma("user_version", { simple: true })) > 7)
     throw Error("Newer database");
   db.pragma("secure_delete=ON");
   // Older CHECK constraints reject both overnight shift definitions and next-day punches.
@@ -237,6 +240,47 @@ export function open(path: string) {
   function isLeave(id: string, day: string) {
     return all("SELECT * FROM leaves WHERE day=? AND id=?", day, id)[0];
   }
+  function leaveBalance(id: string, year: string) {
+    const used = all(
+      "SELECT count(*) n FROM leaves WHERE id=? AND substr(day,1,4)=? AND kind<>'Unpaid'",
+      id,
+      year,
+    )[0].n;
+    const amount =
+      all("SELECT amount FROM allowances WHERE id=? AND year=?", id, year)[0]
+        ?.amount ?? 0;
+    return { amount, used };
+  }
+
+  function requireActiveEmployee(id: string) {
+    if (!roster().some((employee) => employee.id === id && employee.active))
+      throw Error("Choose an active employee");
+  }
+
+  function previewLeave({ id, day, until, kind }: LeaveRange): LeavePreview {
+    requireActiveEmployee(id);
+    const year = day.slice(0, 4);
+    if (until < day || until.slice(0, 4) !== year || !year.startsWith("20"))
+      throw Error("Choose a range in one calendar year");
+    const dates: string[] = [];
+    let skipped = 0;
+    for (let date = day; date <= until; date = offset(date, 1)) {
+      const employee = assigned(date).find((x) => x.id === id && x.active);
+      if (!employee) throw Error("Check employment dates");
+      if (rest(employee, date)) {
+        skipped++;
+        continue;
+      }
+      if (get(id, date) || isLeave(id, date))
+        throw Error("Attendance or leave exists on " + date);
+      dates.push(date);
+    }
+    if (!dates.length) throw Error("No working days in this range");
+    const { amount, used } = leaveBalance(id, year);
+    const charge = kind === "Unpaid" ? 0 : dates.length;
+    return { dates, skipped, charge, remaining: amount - used - charge };
+  }
+
   function manage(
     r: Extract<
       import("../shared/domain").Request,
@@ -374,18 +418,10 @@ export function open(path: string) {
         );
         return;
       }
-      if (!roster().some((x) => x.id === id && x.active))
-        throw Error("Choose an active employee");
-      const year = r.op === "allowance" ? r.year : r.day.slice(0, 4);
-      const used = all(
-        "SELECT count(*) n FROM leaves WHERE id=? AND substr(day,1,4)=? AND kind<>'Unpaid'",
-        id,
-        year,
-      )[0].n;
-      const amount =
-        all("SELECT amount FROM allowances WHERE id=? AND year=?", id, year)[0]
-          ?.amount ?? 0;
       if (r.op === "allowance") {
+        requireActiveEmployee(id);
+        const { year } = r;
+        const { amount, used } = leaveBalance(id, year);
         if (used > r.amount)
           throw Error("Already booked more days than this allowance");
         run(
@@ -407,28 +443,25 @@ export function open(path: string) {
         );
         return;
       }
-      if (
-        r.until < r.day ||
-        !r.until.startsWith(year) ||
-        !year.startsWith("20")
-      )
-        throw Error("Choose a range in one calendar year");
-      let n = 0;
-      for (let d = r.day; d <= r.until; d = offset(d, 1)) {
-        const e = assigned(d).find((x) => x.id === id && x.active);
-        if (!e) throw Error("Check employment dates");
-        if (rest(e, d)) continue;
-        if (get(id, d) || isLeave(id, d))
-          throw Error("Attendance or leave exists on " + d);
-        n++;
-        if (r.kind !== "Unpaid" && n + used > amount)
-          throw Error("Insufficient paid leave. Check the yearly allowance.");
-        run("INSERT INTO leaves VALUES(?,?,?,?)", d, id, r.kind, r.reason);
-        log(id, d, r.reason, "Leave approved", actor, account, method, null, {
-          kind: r.kind,
-        });
+      const preview = previewLeave(r);
+      if (preview.charge && preview.remaining < 0)
+        throw Error("Insufficient paid leave. Check the yearly allowance.");
+      for (const date of preview.dates) {
+        run("INSERT INTO leaves VALUES(?,?,?,?)", date, id, r.kind, r.reason);
+        log(
+          id,
+          date,
+          r.reason,
+          "Leave approved",
+          actor,
+          account,
+          method,
+          null,
+          {
+            kind: r.kind,
+          },
+        );
       }
-      if (!n) throw Error("No working days in this range");
     })();
   }
   function report(
@@ -539,6 +572,7 @@ export function open(path: string) {
               department: e.department,
               status,
               code,
+              dayOff: Boolean(off),
               breakMinutes,
               breakSeconds: elapsed,
               excessSeconds: Math.max(0, elapsed - rule.allowance * 60),
@@ -566,6 +600,90 @@ export function open(path: string) {
           ];
         });
       });
+  }
+  function payrollFacts(month: string) {
+    const monthDays = days(month + "-01", "Monthly");
+    const today = dateKey();
+    const people = roster();
+    const facts = new Map<string, PayrollFacts>(
+      people.map((employee) => [
+        employee.id,
+        {
+          calendarDays: monthDays.length,
+          workingDays: 0,
+          activeDays: 0,
+          payableDays: 0,
+          payableCalendarDays: 0,
+          workedMinutes: 0,
+          overtimeMinutes: 0,
+          lateMinutes: 0,
+          lateDays: 0,
+          absentDays: 0,
+          unpaidLeaveDays: 0,
+          paidLeaveDays: 0,
+          incompleteDays: 0,
+        },
+      ]),
+    );
+    const firstAssignments = new Map(
+      all(
+        "SELECT a.* FROM assignments a WHERE effective=(SELECT min(effective) FROM assignments b WHERE b.id=a.id)",
+      ).map((a) => [a.id, a]),
+    );
+    const entries = new Map(
+      report(month + "-01", "Monthly").map((row) => [
+        row.date + ":" + row.id,
+        row,
+      ]),
+    );
+    for (const day of monthDays) {
+      const historical = new Map(
+        assigned(day).map((employee) => [employee.id, employee]),
+      );
+      for (const employee of people) {
+        const fact = facts.get(employee.id)!;
+        const assignment = historical.get(employee.id);
+        const schedule =
+          assignment ?? firstAssignments.get(employee.id) ?? employee;
+        const row = entries.get(day + ":" + employee.id);
+        const off = row ? row.dayOff : Boolean(rest(schedule, day));
+        if (!off) fact.workingDays++;
+        if (day > today || (!assignment?.active && !row)) continue;
+        if (day < employee.joined) continue;
+        if (assignment?.active || row?.arrival) fact.activeDays++;
+        if (!row) {
+          if (off && assignment?.active) fact.payableCalendarDays++;
+          continue;
+        }
+        const paidLeave = row.status === "Leave" && row.leaveType !== "Unpaid";
+        if (row.status === "Absent") fact.absentDays++;
+        if (row.status === "Leave") {
+          if (paidLeave) fact.paidLeaveDays++;
+          else fact.unpaidLeaveDays++;
+        }
+        if (
+          row.status === "Open" ||
+          row.status === "Lunch" ||
+          row.status === "Pending"
+        )
+          fact.incompleteDays++;
+        if (row.late > 0) fact.lateDays++;
+        fact.lateMinutes += row.late;
+        if (row.departure) {
+          fact.workedMinutes += row.worked;
+          fact.overtimeMinutes += row.overtime;
+        }
+        const credit =
+          paidLeave || row.status === "Complete"
+            ? 1
+            : row.status === "Half"
+              ? 0.5
+              : 0;
+        if (!off) fact.payableDays += credit;
+        fact.payableCalendarDays += off ? 1 : credit;
+      }
+    }
+    return facts;
   }
   function workDay(id: string, day: string, time: string) {
     const prior = offset(day, -1),
@@ -693,6 +811,7 @@ export function open(path: string) {
   }
   return {
     manage,
+    previewLeave,
     policy,
     clock,
     dashboard,
@@ -705,5 +824,6 @@ export function open(path: string) {
     get,
     roster,
     report,
+    payrollFacts,
   };
 }

@@ -29,5 +29,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_open ON breaks(day,id) WHERE finished IS N
 CREATE TABLE IF NOT EXISTS break_rules(day TEXT PRIMARY KEY,minimum INTEGER NOT NULL,allowance INTEGER NOT NULL);
 INSERT INTO breaks(day,id,started,finished) SELECT day,id,started,finished FROM lunches;
 DELETE FROM lunches;
-PRAGMA user_version=6;
+CREATE TABLE IF NOT EXISTS employee_personal(id TEXT PRIMARY KEY REFERENCES employees(id),cipher BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS salary_plans(grade TEXT NOT NULL,effective TEXT NOT NULL,basis TEXT NOT NULL,rate INTEGER NOT NULL CHECK(rate>=0),components TEXT NOT NULL,PRIMARY KEY(grade,effective));
+CREATE TABLE IF NOT EXISTS salary_assignments(id TEXT NOT NULL REFERENCES employees(id),effective TEXT NOT NULL,grade TEXT NOT NULL,rate INTEGER CHECK(rate>=0),PRIMARY KEY(id,effective));
+CREATE TABLE IF NOT EXISTS salary_adjustments(id TEXT NOT NULL REFERENCES employees(id),month TEXT NOT NULL,earning INTEGER NOT NULL CHECK(earning>=0),deduction INTEGER NOT NULL CHECK(deduction>=0),reason TEXT NOT NULL,PRIMARY KEY(id,month));
+PRAGMA user_version=7;
 COMMIT;

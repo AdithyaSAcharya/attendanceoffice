@@ -1,10 +1,55 @@
 import { z } from "zod";
+import { monthSchema, moneySchema, salaryPlanSchema } from "./payroll";
+import { personalPatchSchema } from "./personal";
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,32}$/),
   name = z.string().trim().min(1).max(80),
   time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
   day = z.iso.date(),
   password = z.string().min(12).max(128);
+export const LEAVE_KINDS = ["Annual", "Sick", "Casual", "Unpaid"] as const;
+const leaveRange = { id, day, until: day, kind: z.enum(LEAVE_KINDS) };
+const monthScope = {
+  month: z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/),
+  department: name.optional(),
+};
+export const assistantRequest = z.discriminatedUnion("op", [
+  z.object({
+    op: z.literal("draftReminder"),
+    id,
+    day,
+    issue: z.enum(["checkOut", "breakReturn"]),
+  }),
+  z.object({ op: z.literal("summarizeMonth"), ...monthScope }),
+  z.object({
+    op: z.literal("findRecords"),
+    question: z.string().trim().min(1).max(180),
+  }),
+]);
+export type AssistantRequest = z.infer<typeof assistantRequest>;
+export type MonthScope = {
+  month: string;
+  department?: string;
+};
 export const request = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("personalSummary"), id }),
+  z.object({ op: z.literal("personalSave"), id, patch: personalPatchSchema }),
+  z.object({ op: z.literal("payrollReview"), month: monthSchema }),
+  z.object({ op: z.literal("salaryPlan"), plan: salaryPlanSchema }),
+  z.object({
+    op: z.literal("salaryAssign"),
+    id,
+    effective: monthSchema,
+    grade: name,
+    rate: moneySchema.nullable(),
+  }),
+  z.object({
+    op: z.literal("salaryAdjust"),
+    id,
+    month: monthSchema,
+    earning: moneySchema,
+    deduction: moneySchema,
+    reason: z.string().trim().max(80),
+  }),
   z.object({
     op: z.enum([
       "status",
@@ -53,13 +98,12 @@ export const request = z.discriminatedUnion("op", [
     year: z.string().regex(/^20[0-9]{2}$/),
     amount: z.int().min(0).max(366),
   }),
+  z.object({ op: z.literal("leave"), ...leaveRange, reason: name }),
+  z.object({ op: z.literal("leavePreview"), ...leaveRange }),
+  z.object({ op: z.literal("monthReview"), ...monthScope }),
   z.object({
-    op: z.literal("leave"),
-    id,
-    day,
-    until: day,
-    kind: z.enum(["Annual", "Sick", "Casual", "Unpaid"]),
-    reason: name,
+    op: z.literal("copyDraft"),
+    text: z.string().trim().min(1).max(500),
   }),
   z.object({ op: z.literal("cancelLeave"), id, day, reason: name }),
   z.object({
@@ -119,6 +163,23 @@ export const request = z.discriminatedUnion("op", [
   }),
 ]);
 export type Request = z.infer<typeof request>;
+export type LeaveRange = Omit<Extract<Request, { op: "leavePreview" }>, "op">;
+export type LeavePreview = {
+  dates: string[];
+  skipped: number;
+  charge: number;
+  remaining: number;
+};
+export function formatOverdueMinutes(minutes: number) {
+  const total = Math.max(0, Math.floor(minutes));
+  const days = Math.floor(total / 1440);
+  const hours = Math.floor((total % 1440) / 60);
+  const remainder = total % 60;
+  if (days) return days + "d " + hours + "h " + remainder + "m";
+  if (hours) return hours + "h " + remainder + "m";
+  return remainder + " min";
+}
+
 export function dateKey(d = new Date()) {
   return [
     d.getFullYear(),

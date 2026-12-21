@@ -2,11 +2,13 @@ import { userInfo } from "node:os";
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   safeStorage,
   session,
   shell,
+  type IpcMainInvokeEvent,
 } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -24,14 +26,28 @@ import {
 import Database from "better-sqlite3";
 import Excel from "exceljs";
 import { Windows, Synthetic, type FingerprintProvider } from "./scanner";
-import { request, dateKey, register, days, codes } from "../shared/domain";
+import {
+  request,
+  assistantRequest,
+  dateKey,
+  register,
+  days,
+  codes,
+  type MonthScope,
+} from "../shared/domain";
+import { monthReview, reviewFlags } from "../shared/monthReview";
+import { draftReminder, findRecords, summarizeMonth } from "./assistant";
 import { open } from "./store";
+import { payrollStore } from "./payroll";
+import { maskPersonal, mergePersonal } from "./personal";
+import { personalPatchSchema } from "../shared/personal";
 const demo = !app.isPackaged || process.platform === "darwin";
 if (!app.requestSingleInstanceLock()) app.quit();
 else
   app.whenReady().then(() => {
     const {
       manage,
+      previewLeave,
       policy,
       clock,
       dashboard,
@@ -44,12 +60,14 @@ else
       get,
       roster,
       report,
+      payrollFacts,
     } = open(
       join(
         app.getPath("userData"),
         demo ? "training.sqlite" : "attendance.sqlite",
       ),
     );
+    const payroll = payrollStore({ all, run, roster, payrollFacts });
     const scanner: FingerprintProvider = demo
       ? new Synthetic()
       : new Windows(join(process.resourcesPath, "scanner", "reader.exe"));
@@ -76,7 +94,12 @@ else
     let until = 0,
       retry = 0,
       busy = false;
-    win.webContents.on("did-start-navigation", () => (until = 0));
+    let assistant: AbortController | undefined;
+    function lockAdmin() {
+      until = 0;
+      assistant?.abort();
+    }
+    win.webContents.on("did-start-navigation", lockAdmin);
     let operator = "";
     const account = userInfo().username;
     const method = demo ? "Simulation" : "Reader";
@@ -100,6 +123,17 @@ else
     const seal = (b: Buffer) => safeStorage.encryptString(b.toString("base64"));
     const unseal = (b: Buffer) =>
       Buffer.from(safeStorage.decryptString(b), "base64");
+    function personalDetails(id: string) {
+      if (!all("SELECT id FROM employees WHERE id=?", id).length)
+        throw Error("Employee not found");
+      const row = all("SELECT cipher FROM employee_personal WHERE id=?", id)[0];
+      if (!row) return {};
+      if (!safeStorage.isEncryptionAvailable())
+        throw Error("Secure storage unavailable");
+      return personalPatchSchema.parse(
+        JSON.parse(unseal(row.cipher).toString("utf8")),
+      );
+    }
     function safeWrite(file: string, bytes: Buffer) {
       const temp = file + "." + randomBytes(6).toString("hex") + ".tmp";
       try {
@@ -191,6 +225,38 @@ else
         }
       })();
     }
+    function loadMonthReview(scope: MonthScope) {
+      const day = scope.month + "-01";
+      if (day > dateKey())
+        throw Error("Choose the current month or an earlier month");
+      return monthReview(report(day, "Monthly", scope), new Date());
+    }
+
+    async function assist(input: unknown, signal: AbortSignal) {
+      const request = assistantRequest.parse(input);
+      switch (request.op) {
+        case "findRecords":
+          return findRecords(request.question, signal);
+        case "summarizeMonth":
+          return summarizeMonth(loadMonthReview(request), signal);
+        case "draftReminder": {
+          const employee = roster().find(
+            (person) => person.id === request.id && person.active,
+          );
+          const [day] = report(request.day, "Daily", { employee: request.id });
+          if (
+            !employee ||
+            !day ||
+            !reviewFlags(day, new Date()).includes(request.issue)
+          )
+            throw Error(
+              "This attendance issue is no longer open. Refresh the review.",
+            );
+          return draftReminder(employee.name, day.date, request.issue, signal);
+        }
+      }
+    }
+
     async function handle(input: unknown) {
       const r = request.parse(input),
         today = dateKey();
@@ -203,7 +269,7 @@ else
             admin: Date.now() < until,
           };
         case "lock":
-          until = 0;
+          lockAdmin();
           return;
         case "setup":
         case "login": {
@@ -227,6 +293,7 @@ else
             retry = Date.now() + 3000;
             throw Error("Incorrect password");
           }
+          assistant?.abort();
           operator = r.operator;
           until = Date.now() + 300000;
           return;
@@ -329,6 +396,76 @@ else
       }
       requireAdmin();
       switch (r.op) {
+        case "personalSummary":
+          return maskPersonal(personalDetails(r.id));
+        case "personalSave": {
+          if (!safeStorage.isEncryptionAvailable())
+            throw Error("Secure storage unavailable");
+          const next = mergePersonal(personalDetails(r.id), r.patch);
+          db.transaction(() => {
+            run(
+              "INSERT INTO employee_personal VALUES(?,?) ON CONFLICT(id) DO UPDATE SET cipher=excluded.cipher",
+              r.id,
+              seal(Buffer.from(JSON.stringify(next))),
+            );
+            log(
+              r.id,
+              today,
+              "Personal details updated",
+              "Personal details",
+              operator,
+              account,
+              "Manual",
+            );
+          })();
+          return maskPersonal(next);
+        }
+        case "payrollReview":
+          return payroll.review(r.month);
+        case "salaryPlan":
+          db.transaction(() => {
+            payroll.savePlan(r.plan);
+            log(
+              "",
+              today,
+              "Salary grade " + r.plan.grade + " effective " + r.plan.effective,
+              "Salary grade saved",
+              operator,
+              account,
+              "Manual",
+            );
+          })();
+          break;
+        case "salaryAssign":
+          db.transaction(() => {
+            payroll.assign(r);
+            log(
+              r.id,
+              today,
+              "Salary assignment effective " + r.effective,
+              "Salary assigned",
+              operator,
+              account,
+              "Manual",
+            );
+          })();
+          break;
+        case "salaryAdjust":
+          db.transaction(() => {
+            payroll.adjust(r);
+            log(
+              r.id,
+              today,
+              "Salary adjustment for " + r.month,
+              "Salary adjusted",
+              operator,
+              account,
+              "Manual",
+            );
+          })();
+          break;
+        case "leavePreview":
+          return previewLeave(r);
         case "allowance":
         case "rules":
         case "leave":
@@ -368,7 +505,7 @@ else
             "UPDATE admin SET hash=?",
             salt + "." + derive(r.password, salt).toString("hex"),
           );
-          until = 0;
+          lockAdmin();
           return "changed";
         }
         case "deleteDepartment":
@@ -481,6 +618,9 @@ else
             r.outDate,
           );
           break;
+        case "copyDraft":
+          clipboard.writeText(r.text);
+          break;
         case "message": {
           const phone = all("SELECT phone FROM employees WHERE id=?", r.id)[0]
             ?.phone;
@@ -493,6 +633,8 @@ else
         }
         case "report":
           return report(r.day, r.period, r);
+        case "monthReview":
+          return loadMonthReview(r);
         case "csv":
         case "xlsx": {
           const rows = report(r.day, r.period, r).map((x) => ({
@@ -663,7 +805,7 @@ else
           try {
             if (
               copy.pragma("integrity_check", { simple: true }) !== "ok" ||
-              ![1, 2, 3, 4, 5, 6].includes(
+              ![1, 2, 3, 4, 5, 6, 7].includes(
                 Number(copy.pragma("user_version", { simple: true })),
               ) ||
               (copy.pragma("foreign_key_check") as unknown[]).length > 0 ||
@@ -706,10 +848,24 @@ else
               "leaves",
               "allowances",
               "rules",
+              "employee_personal",
+              "salary_plans",
+              "salary_assignments",
+              "salary_adjustments",
             ];
             db.transaction(() => {
               for (const t of [...tables].reverse()) run("DELETE FROM " + t);
               for (const t of tables) {
+                if (
+                  [
+                    "employee_personal",
+                    "salary_plans",
+                    "salary_assignments",
+                    "salary_adjustments",
+                  ].includes(t) &&
+                  Number(copy.pragma("user_version", { simple: true })) < 7
+                )
+                  continue;
                 if (
                   ["breaks", "break_rules"].includes(t) &&
                   Number(copy.pragma("user_version", { simple: true })) < 6
@@ -757,7 +913,7 @@ else
               )
                 throw Error("Invalid account");
             })();
-            until = 0;
+            lockAdmin();
             return "restored";
           } finally {
             copy.close();
@@ -769,31 +925,54 @@ else
     daily();
     const timer = setInterval(daily, 60000);
     timer.unref();
+    function authorizedSender(event: IpcMainInvokeEvent) {
+      return (
+        event.sender === win.webContents &&
+        event.senderFrame === win.webContents.mainFrame &&
+        event.senderFrame?.url === url
+      );
+    }
+    function safeError(error: unknown) {
+      return {
+        error:
+          error instanceof Error &&
+          error.constructor === Error &&
+          !/[\/\\]|\n/.test(error.message)
+            ? error.message
+            : "Operation failed. Check input, storage and device.",
+      };
+    }
     ipcMain.handle("clock", async (event, input) => {
-      if (
-        event.sender !== win.webContents ||
-        event.senderFrame !== win.webContents.mainFrame ||
-        event.senderFrame?.url !== url ||
-        busy
-      )
+      if (!authorizedSender(event) || busy)
         return { error: "Station busy or access denied" };
       busy = true;
       try {
         return { value: await handle(input) };
-      } catch (e) {
-        return {
-          error:
-            e instanceof Error &&
-            e.constructor === Error &&
-            !/[/\\]|\n/.test(e.message)
-              ? e.message
-              : "Operation failed. Check input, storage and device.",
-        };
+      } catch (error) {
+        return safeError(error);
       } finally {
         busy = false;
       }
     });
+    ipcMain.handle("clock:assist", async (event, input) => {
+      if (!authorizedSender(event)) return { error: "Access denied" };
+      if (assistant)
+        return { error: "The local assistant is busy. Try again shortly." };
+      try {
+        requireAdmin();
+        assistant = new AbortController();
+        const { signal } = assistant;
+        const value = await assist(input, signal);
+        if (signal.aborted || Date.now() >= until) throw Error("Sign in again");
+        return { value };
+      } catch (error) {
+        return safeError(error);
+      } finally {
+        assistant = undefined;
+      }
+    });
     win.on("closed", () => {
+      lockAdmin();
       clearInterval(timer);
       daily();
       db.close();
