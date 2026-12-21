@@ -342,8 +342,10 @@ function App() {
     const s = await invoke("status");
     S(s);
     if (s.admin) {
-      D(await invoke("review"));
-      R(await invoke("report", filter));
+      const review = await invoke("review");
+      const report = await invoke("report", filter);
+      D(review);
+      R(report);
     } else clear();
   }
   useEffect(() => {
@@ -1137,7 +1139,7 @@ function App() {
                 api={payrollAPI}
                 initialEmployee={selectedEmployeeId}
                 onExpired={clear}
-                onSaved={() => void execute(refresh)}
+                onSaved={() => execute(refresh)}
                 revision={db}
               />
             )}

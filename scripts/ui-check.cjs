@@ -245,6 +245,15 @@ async function call(op, x = {}) {
     await click("Salary & payroll");
     await t.getByRole("heading", { name: "Monthly payroll" }).waitFor();
     await click("Add grade");
+    const gradeEditor = t.getByRole("dialog", { name: "Create salary grade" });
+    await gradeEditor.waitFor({ state: "visible" });
+    const editorBox = await gradeEditor.boundingBox();
+    if (
+      !editorBox ||
+      editorBox.y < 0 ||
+      editorBox.y + editorBox.height > t.viewportSize().height
+    )
+      throw Error("Salary grade editor is outside the viewport");
     await t.getByLabel("Grade or designation").fill("SDE 1");
     await t.getByLabel("Base calculation").selectOption("monthly");
     await t.getByLabel("Monthly salary (₹)").fill("40000");
@@ -262,6 +271,23 @@ async function call(op, x = {}) {
     await t.getByLabel("Reason", { exact: true }).fill("Synthetic adjustment");
     await click("Save adjustment");
     await t.getByText("₹40,500.00", { exact: true }).first().waitFor();
+    await t
+      .getByRole("button", { name: "Edit grade SDE 1", exact: true })
+      .click();
+    const editGrade = t.getByRole("dialog", { name: "Edit salary grade" });
+    await editGrade.waitFor({ state: "visible" });
+    await editGrade.getByLabel("Monthly salary (₹)").fill("42000");
+    await editGrade.getByRole("button", { name: "Save salary grade" }).click();
+    await editGrade.waitFor({ state: "hidden" });
+    await t.getByText("₹42,500.00", { exact: true }).first().waitFor();
+    await click("Add grade");
+    await t.getByLabel("Grade or designation").fill("SDE 1");
+    await t.getByLabel("Monthly salary (₹)").fill("1000");
+    await click("Save salary grade");
+    await t.getByText("This grade already exists.", { exact: false }).waitFor();
+    await t.keyboard.press("Escape");
+    await gradeEditor.waitFor({ state: "hidden" });
+    await t.getByText("₹42,500.00", { exact: true }).first().waitFor();
     await snap("Payroll");
     await click("Employees");
     await click("View details for Asha Rao (T101)");

@@ -28,7 +28,7 @@ export function Payroll({
   api: PayrollAPI;
   initialEmployee: string;
   onExpired: () => void;
-  onSaved: () => void;
+  onSaved: () => Promise<boolean>;
   revision: unknown;
 }) {
   const [month, setMonth] = useState(dateKey().slice(0, 7));
@@ -36,7 +36,6 @@ export function Payroll({
   const [edit, setEdit] = useState<string | null>(null);
   const [result, setResult] = useState<{
     month: string;
-    revision: unknown;
     data: PayrollReview;
   }>();
   const [error, setError] = useState("");
@@ -56,7 +55,7 @@ export function Payroll({
     setError("");
     api.load(month).then(
       (data) => {
-        if (active) setResult({ month, revision, data });
+        if (active) setResult({ month, data });
       },
       (problem: unknown) => {
         if (active) handleError(problem);
@@ -73,9 +72,9 @@ export function Payroll({
     try {
       await operation();
       const data = await api.load(month);
-      setResult({ month, revision, data });
+      setResult({ month, data });
       setFeedback("Saved. Payroll recalculated.");
-      onSaved();
+      await onSaved();
       return true;
     } catch (problem) {
       handleError(problem);
@@ -84,10 +83,12 @@ export function Payroll({
       setBusy(false);
     }
   }
-  const data =
-    result?.month === month && result.revision === revision
-      ? result.data
-      : undefined;
+  const data = result?.month === month ? result.data : undefined;
+  function openEditor(grade: string) {
+    setError("");
+    setFeedback("");
+    setEdit(grade);
+  }
   const employee = data?.employees.find((item) => item.id === employeeId);
   const assigned =
     data?.employees.filter(
@@ -141,7 +142,7 @@ export function Payroll({
           </div>
         )}
       </Card>
-      {error && (
+      {error && edit === null && (
         <Card className="text-red-600" role="alert">
           {error}{" "}
           {!data && (
@@ -170,7 +171,7 @@ export function Payroll({
                 <h2>Salary grades</h2>
                 <p>Set reusable base pay and rules for any designation.</p>
               </div>
-              <Button onClick={() => setEdit("")} disabled={busy}>
+              <Button onClick={() => openEditor("")} disabled={busy}>
                 <Plus size={16} /> Add grade
               </Button>
             </header>
@@ -198,7 +199,8 @@ export function Payroll({
                         <Button
                           variant="outline"
                           disabled={busy}
-                          onClick={() => setEdit(plan.grade)}
+                          onClick={() => openEditor(plan.grade)}
+                          aria-label={"Edit grade " + plan.grade}
                         >
                           Edit
                         </Button>
@@ -217,7 +219,12 @@ export function Payroll({
               plan={data.plans.find((item) => item.grade === edit)}
               month={month}
               busy={busy}
-              onCancel={() => setEdit(null)}
+              existingGrades={data.plans.map((plan) => plan.grade)}
+              saveError={error}
+              onCancel={() => {
+                setError("");
+                setEdit(null);
+              }}
               onSave={async (plan) => {
                 const done = await save(() => api.plan(plan));
                 if (done) setEdit(null);
