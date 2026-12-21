@@ -5,6 +5,8 @@ import { Person, pretty } from "./Attendance";
 import { EmployeeAttendance } from "./EmployeeAttendance";
 import { PersonalDetails, type PersonalAPI } from "./PersonalDetails";
 import { LeaveHistory } from "./LeaveHistory";
+import { VirtualIds } from "./VirtualIds";
+import type { VirtualIdAPI } from "./VirtualIdEditor";
 import { Button, Card, Input, NativeSelect } from "./components/ui";
 import {
   leaveBalance,
@@ -27,6 +29,8 @@ export function EmployeeDetails({
   busy,
   loadAttendance,
   personalAPI,
+  virtualIdAPI,
+  onVirtualIdSaved,
   onPayroll,
   onSaved,
   onExpired,
@@ -40,6 +44,8 @@ export function EmployeeDetails({
   busy: boolean;
   loadAttendance: LoadEmployeeAttendance;
   personalAPI: PersonalAPI;
+  virtualIdAPI: VirtualIdAPI;
+  onVirtualIdSaved: () => Promise<boolean>;
   onPayroll: () => void;
   onSaved: () => void;
   onExpired: () => void;
@@ -51,9 +57,9 @@ export function EmployeeDetails({
   const currentMonth = dateKey().slice(0, 7);
   const [month, setMonth] = useState(currentMonth);
   const [year, setYear] = useState(currentMonth.slice(0, 4));
-  const [section, setSection] = useState<"attendance" | "leave" | "personal">(
-    "attendance",
-  );
+  const [section, setSection] = useState<
+    "attendance" | "leave" | "personal" | "virtual"
+  >("attendance");
   const [attempt, retry] = useState(0);
   const [result, setResult] = useState<{
     month: string;
@@ -153,7 +159,10 @@ export function EmployeeDetails({
         </dl>
       </Card>
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex gap-2" aria-label="Employee detail sections">
+        <div
+          className="flex flex-wrap gap-2"
+          aria-label="Employee detail sections"
+        >
           <Button
             variant={section === "attendance" ? "default" : "outline"}
             aria-pressed={section === "attendance"}
@@ -175,11 +184,18 @@ export function EmployeeDetails({
           >
             Personal details
           </Button>
+          <Button
+            variant={section === "virtual" ? "default" : "outline"}
+            aria-pressed={section === "virtual"}
+            onClick={() => setSection("virtual")}
+          >
+            Virtual ID
+          </Button>
           <Button variant="outline" onClick={onPayroll}>
             Salary &amp; payroll
           </Button>
         </div>
-        {section !== "personal" && (
+        {(section === "attendance" || section === "leave") && (
           <label>
             {section === "attendance" ? "Attendance month" : "Leave year"}
             {section === "attendance" ? (
@@ -213,7 +229,15 @@ export function EmployeeDetails({
           </label>
         )}
       </div>
-      {section === "personal" ? (
+      {section === "virtual" ? (
+        <VirtualIds
+          id={employee.id}
+          api={virtualIdAPI}
+          onExpired={onExpired}
+          onSaved={onVirtualIdSaved}
+          revision={data}
+        />
+      ) : section === "personal" ? (
         <PersonalDetails
           id={employee.id}
           api={personalAPI}

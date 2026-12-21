@@ -41,6 +41,8 @@ import { open } from "./store";
 import { payrollStore } from "./payroll";
 import { maskPersonal, mergePersonal } from "./personal";
 import { personalPatchSchema } from "../shared/personal";
+import { virtualIdStore, loadIdPhoto } from "./virtualIds";
+import type { VirtualIdStored } from "../shared/virtualId";
 const demo = !app.isPackaged || process.platform === "darwin";
 if (!app.requestSingleInstanceLock()) app.quit();
 else
@@ -123,6 +125,40 @@ else
     const seal = (b: Buffer) => safeStorage.encryptString(b.toString("base64"));
     const unseal = (b: Buffer) =>
       Buffer.from(safeStorage.decryptString(b), "base64");
+    function requireSecureStorage() {
+      if (!safeStorage.isEncryptionAvailable())
+        throw Error("Secure storage unavailable");
+    }
+    const virtualIds = virtualIdStore(
+      { all, run, roster },
+      (value) => {
+        requireSecureStorage();
+        return seal(value);
+      },
+      (value) => {
+        requireSecureStorage();
+        return unseal(value);
+      },
+    );
+    function updateVirtualId(
+      id: string,
+      patch: Partial<VirtualIdStored>,
+      reason: string,
+    ) {
+      return db.transaction(() => {
+        const card = virtualIds.save(id, patch);
+        log(
+          id,
+          dateKey(),
+          reason,
+          "Virtual ID updated",
+          operator,
+          account,
+          "Manual",
+        );
+        return card;
+      })();
+    }
     function personalDetails(id: string) {
       if (!all("SELECT id FROM employees WHERE id=?", id).length)
         throw Error("Employee not found");
@@ -396,6 +432,33 @@ else
       }
       requireAdmin();
       switch (r.op) {
+        case "virtualIds":
+          return virtualIds.list(r.id);
+        case "virtualIdSave":
+          return updateVirtualId(r.id, r.fields, "ID card details updated");
+        case "virtualIdPhoto": {
+          virtualIds.list(r.id);
+          const selected = await dialog.showOpenDialog(win, {
+            title: "Choose employee photo",
+            properties: ["openFile"],
+            filters: [
+              { name: "Employee photo", extensions: ["jpg", "jpeg", "png"] },
+            ],
+          });
+          if (selected.canceled || !selected.filePaths[0]) return null;
+          requireAdmin();
+          return updateVirtualId(
+            r.id,
+            { photo: loadIdPhoto(selected.filePaths[0]) },
+            "ID card photo updated",
+          );
+        }
+        case "virtualIdRemovePhoto":
+          return updateVirtualId(
+            r.id,
+            { photo: undefined },
+            "ID card photo removed",
+          );
         case "personalSummary":
           return maskPersonal(personalDetails(r.id));
         case "personalSave": {
@@ -805,7 +868,7 @@ else
           try {
             if (
               copy.pragma("integrity_check", { simple: true }) !== "ok" ||
-              ![1, 2, 3, 4, 5, 6, 7].includes(
+              ![1, 2, 3, 4, 5, 6, 7, 8].includes(
                 Number(copy.pragma("user_version", { simple: true })),
               ) ||
               (copy.pragma("foreign_key_check") as unknown[]).length > 0 ||
@@ -852,10 +915,16 @@ else
               "salary_plans",
               "salary_assignments",
               "salary_adjustments",
+              "employee_virtual_ids",
             ];
             db.transaction(() => {
               for (const t of [...tables].reverse()) run("DELETE FROM " + t);
               for (const t of tables) {
+                if (
+                  t === "employee_virtual_ids" &&
+                  Number(copy.pragma("user_version", { simple: true })) < 8
+                )
+                  continue;
                 if (
                   [
                     "employee_personal",

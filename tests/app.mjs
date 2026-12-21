@@ -66,6 +66,18 @@ test("Windows provider fails closed", async () => {
 });
 test("IPC, persistence, synthetic enrollment, export and recovery", async () => {
   let win, close;
+  const photoPath = path.join(dir, "synthetic-photo.png");
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/X2sAAAAASUVORK5CYII=",
+    "base64",
+  );
+  fs.writeFileSync(photoPath, png);
+  let chosenPhoto = photoPath;
+  const photo = {
+    isEmpty: () => false,
+    getSize: () => ({ width: 1, height: 1 }),
+    toJPEG: () => Buffer.from([255, 216, 255, 217]),
+  };
   const handlers = new Map();
   const electron = {
     app: {
@@ -92,6 +104,7 @@ test("IPC, persistence, synthetic enrollment, export and recovery", async () => 
         handlers.set(channel, fn);
       },
     },
+    nativeImage: { createFromBuffer: () => photo },
     safeStorage: {
       isEncryptionAvailable: () => true,
       encryptString: (s) => Buffer.from(s),
@@ -102,11 +115,18 @@ test("IPC, persistence, synthetic enrollment, export and recovery", async () => 
         filePath: path.join(dir, opt.defaultPath),
       }),
       showOpenDialog: (_, options) =>
-        options.properties
-          ? { filePaths: [dir] }
-          : {
-              filePaths: [path.join(dir, "Clockdesk-" + dateKey() + ".clock")],
-            },
+        options.title === "Choose employee photo"
+          ? {
+              canceled: !chosenPhoto,
+              filePaths: chosenPhoto ? [chosenPhoto] : [],
+            }
+          : options.properties
+            ? { filePaths: [dir] }
+            : {
+                filePaths: [
+                  path.join(dir, "Clockdesk-" + dateKey() + ".clock"),
+                ],
+              },
       showMessageBox: () => ({ response: 1 }),
     },
   };
@@ -127,6 +147,12 @@ test("IPC, persistence, synthetic enrollment, export and recovery", async () => 
     await assert.rejects(call("review"));
     const today = dateKey();
     for (const [op, data] of [
+      ["virtualIds", { id: "TEST01" }],
+      [
+        "virtualIdSave",
+        { id: "TEST01", fields: { designation: "Test", bloodGroup: "O+" } },
+      ],
+      ["virtualIdPhoto", { id: "TEST01" }],
       ["personalSummary", { id: "TEST01" }],
       ["personalSave", { id: "TEST01", patch: { aadhaar: "0000" } }],
       ["payrollReview", { month: today.slice(0, 7) }],
@@ -369,6 +395,46 @@ test("IPC, persistence, synthetic enrollment, export and recovery", async () => 
     );
     assert.equal(salary.calculation.deductions, 60000);
     assert.equal(salary.calculation.net, salary.calculation.gross - 60000);
+    const initialCard = (await call("virtualIds", { id }))[0];
+    assert.equal(initialCard.id, id);
+    assert.equal(initialCard.bloodGroup, "");
+    await assert.rejects(
+      call("virtualIdSave", {
+        id,
+        fields: { designation: "Test", bloodGroup: "X+" },
+      }),
+    );
+    await assert.rejects(
+      call("virtualIds", { id: "UNKNOWN" }),
+      /Employee not found/,
+    );
+    await call("virtualIdSave", {
+      id,
+      fields: { designation: "Test Officer", bloodGroup: "O+" },
+    });
+    const uploaded = await call("virtualIdPhoto", { id });
+    assert.equal(uploaded.bloodGroup, "O+");
+    assert.equal(
+      uploaded.photo,
+      Buffer.from([255, 216, 255, 217]).toString("base64"),
+    );
+    chosenPhoto = "";
+    assert.equal(await call("virtualIdPhoto", { id }), null);
+    assert.equal((await call("virtualIds", { id }))[0].photo, uploaded.photo);
+    chosenPhoto = path.join(dir, "invalid-photo.txt");
+    fs.writeFileSync(chosenPhoto, "invalid data");
+    await assert.rejects(call("virtualIdPhoto", { id }), /valid JPG or PNG/);
+    chosenPhoto = photoPath;
+    await call("virtualIdSave", {
+      id,
+      fields: { designation: "Senior Test Officer", bloodGroup: "AB+" },
+    });
+    const card = (await call("virtualIds", { id }))[0];
+    assert.equal(card.photo, uploaded.photo);
+    assert.equal(card.designation, "Senior Test Officer");
+    assert.equal(card.bloodGroup, "AB+");
+    assert.equal((await call("virtualIds")).length, 2);
+    assert(!JSON.stringify(await call("review")).includes(uploaded.photo));
     await call("backup");
     await call("archive", { id });
     assert.equal((await call("review")).audit[0].action, "Fingerprint removed");
@@ -415,6 +481,15 @@ test("IPC, persistence, synthetic enrollment, export and recovery", async () => 
       ).calculation.net,
       salary.calculation.net,
     );
+    const restoredCard = (await call("virtualIds", { id }))[0];
+    assert.equal(restoredCard.photo, uploaded.photo);
+    assert.equal(restoredCard.bloodGroup, "AB+");
+    await call("virtualIdRemovePhoto", { id });
+    assert.equal((await call("virtualIds", { id }))[0].photo, undefined);
+    assert.equal(
+      (await call("virtualIds", { id }))[0].designation,
+      "Senior Test Officer",
+    );
     await call("personalSave", { id, patch: { bankAccount: "" } });
     assert.equal(
       (await call("personalSummary", { id })).bankAccount,
@@ -434,6 +509,8 @@ test("IPC, persistence, synthetic enrollment, export and recovery", async () => 
     await call("login", auth);
     assert.equal((await call("review")).audit.at(-1).actor, null);
     assert.deepEqual(await call("personalSummary", { id }), {});
+    assert.equal((await call("virtualIds", { id }))[0].bloodGroup, "");
+    assert.equal((await call("virtualIds", { id }))[0].photo, undefined);
     assert.equal((await call("payrollReview", { month })).plans.length, 0);
     fs.writeFileSync(copy, "malformed");
     await assert.rejects(call("restore"));
@@ -530,7 +607,7 @@ test("v1 upgrade retains punches, shifts and audit across restart", () => {
       const { db, report, all } = open(file);
       assert.equal(report("2024-01-02", "Daily")[0].late, 12);
       assert.equal(all("SELECT * FROM audit").length, 1);
-      assert.equal(db.pragma("user_version", { simple: true }), 7);
+      assert.equal(db.pragma("user_version", { simple: true }), 8);
       db.close();
     }
   } finally {
@@ -658,7 +735,7 @@ test("v3 constraint upgrade retains prior attendance and holiday links", () => {
           /inDate TEXT[^;]*;/,
           "PRIMARY KEY(day,id),CHECK(departure IS NULL OR departure>arrival));",
         )
-        .replace("user_version=7", "user_version=3"),
+        .replace("user_version=8", "user_version=3"),
     );
     old.exec(
       "INSERT INTO employees VALUES('N','Test','','General','Standard',1,'2024-01-01');INSERT INTO attendance VALUES('N','2024-01-01','09:00','17:00','09:00','18:00',1,'Manual');INSERT INTO holiday_work VALUES('2024-01-01','N','Test day')",

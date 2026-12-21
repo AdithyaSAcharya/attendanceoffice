@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { monthSchema, moneySchema, salaryPlanSchema } from "./payroll";
 import { personalPatchSchema } from "./personal";
+import { virtualIdFieldsSchema } from "./virtualId";
 const id = z.string().regex(/^[A-Za-z0-9_-]{1,32}$/),
   name = z.string().trim().min(1).max(80),
   time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
@@ -31,6 +32,14 @@ export type MonthScope = {
   department?: string;
 };
 export const request = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("virtualIds"), id: id.optional() }),
+  z.object({
+    op: z.literal("virtualIdSave"),
+    id,
+    fields: virtualIdFieldsSchema,
+  }),
+  z.object({ op: z.literal("virtualIdPhoto"), id }),
+  z.object({ op: z.literal("virtualIdRemovePhoto"), id }),
   z.object({ op: z.literal("personalSummary"), id }),
   z.object({ op: z.literal("personalSave"), id, patch: personalPatchSchema }),
   z.object({ op: z.literal("payrollReview"), month: monthSchema }),

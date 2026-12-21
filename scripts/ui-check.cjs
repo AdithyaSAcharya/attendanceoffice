@@ -242,6 +242,27 @@ async function call(op, x = {}) {
     await click("Save details");
     await t.getByText("•••• 2345", { exact: true }).waitFor();
     await snap("Personal-details");
+    await click("Virtual ID");
+    await t.getByRole("article", { name: "Virtual ID for Asha Rao" }).waitFor();
+    await t
+      .getByRole("button", { name: "Edit virtual ID for Asha Rao" })
+      .click();
+    await t.getByLabel("Designation").fill("Office Manager");
+    await t.getByLabel("Blood group", { exact: true }).selectOption("O+");
+    await click("Save ID details");
+    await t
+      .getByRole("article", { name: "Virtual ID for Asha Rao" })
+      .getByText("O+", { exact: true })
+      .waitFor();
+    await click("Virtual IDs");
+    await t.getByLabel("Search virtual IDs").fill("T101");
+    await t
+      .getByRole("article", { name: "Virtual ID for Asha Rao" })
+      .getByText("Office Manager", { exact: true })
+      .waitFor();
+    await snap("Virtual-IDs");
+    await click("Employees");
+    await click("View details for Asha Rao (T101)");
     await click("Salary & payroll");
     await t.getByRole("heading", { name: "Monthly payroll" }).waitFor();
     await click("Add grade");

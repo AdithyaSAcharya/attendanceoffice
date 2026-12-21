@@ -33,5 +33,6 @@ CREATE TABLE IF NOT EXISTS employee_personal(id TEXT PRIMARY KEY REFERENCES empl
 CREATE TABLE IF NOT EXISTS salary_plans(grade TEXT NOT NULL,effective TEXT NOT NULL,basis TEXT NOT NULL,rate INTEGER NOT NULL CHECK(rate>=0),components TEXT NOT NULL,PRIMARY KEY(grade,effective));
 CREATE TABLE IF NOT EXISTS salary_assignments(id TEXT NOT NULL REFERENCES employees(id),effective TEXT NOT NULL,grade TEXT NOT NULL,rate INTEGER CHECK(rate>=0),PRIMARY KEY(id,effective));
 CREATE TABLE IF NOT EXISTS salary_adjustments(id TEXT NOT NULL REFERENCES employees(id),month TEXT NOT NULL,earning INTEGER NOT NULL CHECK(earning>=0),deduction INTEGER NOT NULL CHECK(deduction>=0),reason TEXT NOT NULL,PRIMARY KEY(id,month));
-PRAGMA user_version=7;
+CREATE TABLE IF NOT EXISTS employee_virtual_ids(id TEXT PRIMARY KEY REFERENCES employees(id),cipher BLOB NOT NULL);
+PRAGMA user_version=8;
 COMMIT;

@@ -76,3 +76,8 @@ Open Employees and select an employee to see their monthly attendance, approved 
 In Payroll choose a month, create or edit a salary grade, and assign that grade to an employee. Choose a fixed monthly, working-day, calendar-day, daily, or hourly base, then add earning and deduction rules. The breakdown uses attendance, approved leave, recorded work and overtime, and the configured late-arrival grace. Individual rate overrides and adjustments are available. Grade and assignment versions apply from the selected effective month. Current-month calculations are provisional. Configure rates and deductions according to the office's actual pay policy.
 
 Schema 7 adds personal details and payroll tables. Existing attendance, fingerprint records and older backups are retained during migration. Backups with these fields use the existing encrypted profile-specific recovery process.
+
+
+## Virtual employee IDs
+
+Open Virtual IDs to find an employee card by name, employee ID or department. The same card is available under Employees → employee profile → Virtual ID. The card uses the unique existing employee ID and live employee name, department and contact details. Edit the designation and blood group, and upload, replace or remove a JPG or PNG photo up to 8 MB. Photos are resized and stored with the encrypted card details in the local profile. The card details are available to signed-in administrators. Schema 8 retains prior attendance, payroll and backup compatibility.

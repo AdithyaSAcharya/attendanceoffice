@@ -1,6 +1,8 @@
 import { Payroll, type PayrollAPI } from "./Payroll";
 import type { PersonalAPI } from "./PersonalDetails";
-import { Wallet } from "lucide-react";
+import { Wallet, IdCard } from "lucide-react";
+import { VirtualIds } from "./VirtualIds";
+import type { VirtualIdAPI } from "./VirtualIdEditor";
 import { Rules, BreakEditor, BreakWarnings } from "./Office";
 import {
   EmployeeDetails,
@@ -68,6 +70,12 @@ const invoke = async (op: string, data = {}) => {
 const personalAPI: PersonalAPI = {
   load: (id) => invoke("personalSummary", { id }),
   save: (id, patch) => invoke("personalSave", { id, patch }),
+};
+const virtualIdAPI: VirtualIdAPI = {
+  load: (id) => invoke("virtualIds", { id }),
+  save: (id, fields) => invoke("virtualIdSave", { id, fields }),
+  photo: (id) => invoke("virtualIdPhoto", { id }),
+  removePhoto: (id) => invoke("virtualIdRemovePhoto", { id }),
 };
 const payrollAPI: PayrollAPI = {
   load: (month) => invoke("payrollReview", { month }),
@@ -533,6 +541,7 @@ function App() {
   const nav = [
     "Attendance",
     "Employees",
+    "Virtual IDs",
     "Schedule",
     "Leave",
     "Reports",
@@ -544,6 +553,7 @@ function App() {
   const headings = [
     "Today’s attendance",
     "Employees",
+    "Virtual IDs",
     "Work schedule",
     "Leave management",
     "Attendance reports",
@@ -555,6 +565,7 @@ function App() {
   const icons = [
     LayoutDashboard,
     Users,
+    IdCard,
     CalendarDays,
     CalendarCheck,
     ChartColumn,
@@ -566,6 +577,7 @@ function App() {
   const names = [
     "Today",
     "Employees",
+    "Virtual IDs",
     "Schedule",
     "Leave",
     "Reports",
@@ -683,7 +695,7 @@ function App() {
         </div>
       ) : (
         <>
-          <aside className="fixed inset-y-0 left-0 w-48 xl:w-56 bg-[#102e30] text-white py-7 px-4 flex flex-col gap-8">
+          <aside className="fixed inset-y-0 left-0 w-48 xl:w-56 overflow-y-auto bg-[#102e30] text-white py-7 px-4 flex flex-col gap-8">
             <div className="pl-2">{brand}</div>
             <nav className="grid gap-1">
               {nav.map((p, i) => {
@@ -785,6 +797,8 @@ function App() {
                 busy={busy}
                 loadAttendance={loadEmployeeAttendance}
                 personalAPI={personalAPI}
+                virtualIdAPI={virtualIdAPI}
+                onVirtualIdSaved={() => execute(refresh)}
                 onSaved={() => void execute(refresh)}
                 onPayroll={() => {
                   open("Payroll");
@@ -1133,6 +1147,14 @@ function App() {
                   />
                 </div>
               </Card>
+            )}
+            {page === "Virtual IDs" && (
+              <VirtualIds
+                api={virtualIdAPI}
+                onExpired={clear}
+                onSaved={() => execute(refresh)}
+                revision={db}
+              />
             )}
             {page === "Payroll" && (
               <Payroll
