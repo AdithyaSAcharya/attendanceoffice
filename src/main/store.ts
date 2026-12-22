@@ -469,8 +469,10 @@ export function open(path: string) {
     period: string,
     filter: { employee?: string; department?: string } = {},
   ) {
+    const now = new Date();
+    const today = dateKey(now);
     return days(day, period)
-      .filter((d) => d <= dateKey())
+      .filter((d) => d <= today)
       .flatMap((d) => {
         const rows = new Map(
           all(
@@ -547,10 +549,10 @@ export function open(path: string) {
                     : "Open"
                   : off
                     ? "Off"
-                    : d === dateKey() ||
-                        (overnight &&
-                          offset(d, 1) === dateKey() &&
-                          new Date().toTimeString().slice(0, 5) < plan.end)
+                    : now <
+                        new Date(
+                          (overnight ? offset(d, 1) : d) + "T" + plan.end,
+                        )
                       ? "Pending"
                       : "Absent";
           const code = {

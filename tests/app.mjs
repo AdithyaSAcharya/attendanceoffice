@@ -1672,6 +1672,42 @@ test("Payroll separates an ordinary in-progress shift from an overdue punch", (t
   }
 });
 
+test("Unpunched scheduled shifts count as absences when they end", (t) => {
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: new Date("2026-04-10T09:30:00"),
+  });
+  const s = open(":memory:");
+  try {
+    s.run("INSERT INTO shifts VALUES('Night','21:00','06:00','0')");
+    s.run(
+      "INSERT INTO employees VALUES('DAY','Day worker','','General','Standard',1,'2026-04-10')",
+    );
+    s.run(
+      "INSERT INTO employees VALUES('NIGHT','Night worker','','General','Night',1,'2026-04-10')",
+    );
+    s.snapshot(true);
+    const status = (id) =>
+      s.report("2026-04-10", "Daily", { employee: id })[0].status;
+    assert.equal(status("DAY"), "Pending");
+    assert.equal(status("NIGHT"), "Pending");
+    t.mock.timers.setTime(new Date("2026-04-10T18:00:00").getTime());
+    assert.equal(status("DAY"), "Absent");
+    assert.equal(status("NIGHT"), "Pending");
+    const facts = s.payrollFacts("2026-04").get("DAY");
+    assert.equal(facts.absentDays, 1);
+    assert.equal(facts.incompleteDays, 0);
+    assert.equal(facts.pendingDays, 0);
+    t.mock.timers.setTime(new Date("2026-04-11T05:59:00").getTime());
+    assert.equal(status("NIGHT"), "Pending");
+    t.mock.timers.setTime(new Date("2026-04-11T06:00:00").getTime());
+    assert.equal(status("NIGHT"), "Absent");
+    assert.equal(s.payrollFacts("2026-04").get("NIGHT").absentDays, 1);
+  } finally {
+    s.db.close();
+  }
+});
+
 test("Final payroll approval rejects incomplete runs and freezes historical salary values", () => {
   const s = open(":memory:");
   try {

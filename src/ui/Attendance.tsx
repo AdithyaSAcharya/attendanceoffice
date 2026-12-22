@@ -303,13 +303,11 @@ export function Attendance({
                 onChange={(e) => S(e.target.value)}
               >
                 <option value="All">All statuses</option>
-                {Object.entries(ATTENDANCE_LABELS)
-                  .filter(([k]) => k !== "Absent")
-                  .map(([v, l]) => (
-                    <option key={v} value={v}>
-                      {l}
-                    </option>
-                  ))}
+                {Object.entries(ATTENDANCE_LABELS).map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
                 <option value="Holiday">Worked on holiday</option>
                 <option value="Late">Late arrivals</option>
               </NativeSelect>
