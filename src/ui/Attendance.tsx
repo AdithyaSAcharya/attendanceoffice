@@ -34,7 +34,7 @@ export const ATTENDANCE_LABELS: Record<string, string> = {
 };
 export function Person({ x }: any) {
   return (
-    <div className="flex gap-3 items-center">
+    <div className="person-cell flex gap-3 items-center">
       <span className="avatar">
         {x.name
           .trim()
@@ -45,8 +45,8 @@ export function Person({ x }: any) {
           .toUpperCase()}
       </span>
       <div>
-        <strong className="font-semibold">{x.name}</strong>
-        <p className="text-xs mt-0.5">
+        <strong className="font-medium">{x.name}</strong>
+        <p className="employee-meta text-xs mt-0.5">
           {x.id} · {x.department}
         </p>
       </div>
@@ -232,24 +232,20 @@ export function Attendance({
           </div>
         </Card>
       )}
-      <div className="grid grid-cols-4 gap-3">
+      <div className="attendance-metrics">
         {cards.map(([title, value, Icon, tone, key]) => (
           <button
             key={title}
             disabled={report}
-            aria-pressed={state === key}
-            className={"stat " + (state === key ? "ring-2 ring-teal-600" : "")}
+            aria-pressed={!report && state === key}
+            className="stat"
             onClick={() => S(state === key ? "All" : key)}
           >
             <span className={"metric " + tone}>
               <Icon size={20} />
             </span>
-            <span className="block text-slate-500 dark:text-slate-400 font-medium text-[13px]">
-              {title}
-            </span>
-            <strong className="block text-[26px] font-semibold tracking-tight tabular-nums mt-1">
-              {value}
-            </strong>
+            <span className="stat-label">{title}</span>
+            <strong className="stat-value">{value}</strong>
           </button>
         ))}
       </div>
@@ -257,7 +253,7 @@ export function Attendance({
         <Register rows={data} day={filter.day} />
       )}
       <Card className="p-0">
-        <div className="flex items-center flex-wrap gap-3 p-5">
+        <div className="table-toolbar">
           <div className="mr-auto">
             <h2 className="mb-0">
               {report
@@ -321,7 +317,7 @@ export function Attendance({
           )}
         </div>
         {visible.length ? (
-          <div className="overflow-auto max-h-[64vh]">
+          <div className="overflow-auto max-h-[70vh]">
             <table className="w-full">
               <thead className="sticky top-0">
                 <tr>
@@ -458,7 +454,7 @@ export function Attendance({
                           x.status !== "Leave" && (
                             <Button
                               className="h-8 px-3 mr-1 text-xs"
-                              variant={x.arrival ? "outline" : "default"}
+                              variant="outline"
                               onClick={() =>
                                 open("manual", { ...x, direction })
                               }

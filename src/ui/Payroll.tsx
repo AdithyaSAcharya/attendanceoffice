@@ -421,7 +421,7 @@ export function Payroll({
           {monthPicker}
         </header>
         {data && (
-          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+          <div className="payroll-metrics">
             {(
               [
                 ["Employees", String(assigned.length)],
@@ -433,22 +433,18 @@ export function Payroll({
               <div
                 key={label}
                 className={
-                  "rounded-lg border p-3 " +
-                  (label === "Net payroll"
-                    ? "bg-teal-50 dark:bg-teal-950 border-teal-200 dark:border-teal-800"
-                    : "bg-slate-50 dark:bg-slate-950")
+                  "payroll-metric " +
+                  (label === "Net payroll" ? "payroll-net" : "")
                 }
               >
                 <p className="text-xs mb-1">{label}</p>
-                <strong className="text-lg font-semibold tabular-nums">
-                  {value}
-                </strong>
+                <strong className="payroll-value">{value}</strong>
               </div>
             ))}
           </div>
         )}
         {data && (
-          <div className="rounded-lg border p-3 space-y-3">
+          <div className="payroll-approval space-y-3">
             <header className="items-center justify-between gap-3">
               <div>
                 <h3 className="font-semibold">
@@ -467,54 +463,54 @@ export function Payroll({
                         : "Resolve missing assignments, incomplete shifts and negative salaries before approval."}
                 </p>
               </div>
-              <div className="flex flex-wrap gap-2">
+            </header>
+            <div className="payroll-actions">
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => setShowGrades(true)}
+              >
+                <Layers size={16} />{" "}
+                {approved ? "View approved grades" : "Manage salary grades"}
+              </Button>
+              {!approved && (
                 <Button
                   variant="outline"
                   disabled={busy}
-                  onClick={() => setShowGrades(true)}
+                  onClick={() => openEditor("")}
                 >
-                  <Layers size={16} />{" "}
-                  {approved ? "View approved grades" : "Manage salary grades"}
+                  <Plus size={16} /> Add grade
                 </Button>
-                {!approved && (
-                  <Button
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() => openEditor("")}
-                  >
-                    <Plus size={16} /> Add grade
-                  </Button>
-                )}
+              )}
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() =>
+                  void save(
+                    () => api.excel(month),
+                    "Payroll Excel workbook saved.",
+                    true,
+                    false,
+                  )
+                }
+              >
+                <Download size={16} /> Export payroll Excel
+              </Button>
+              {!approved && (
                 <Button
-                  variant="outline"
-                  disabled={busy}
+                  disabled={busy || !actionReady}
                   onClick={() =>
                     void save(
-                      () => api.excel(month),
-                      "Payroll Excel workbook saved.",
+                      () => api.approve(month),
+                      "Payroll approved and locked.",
                       true,
-                      false,
                     )
                   }
                 >
-                  <Download size={16} /> Export payroll Excel
+                  <LockKeyhole size={16} /> Approve and lock
                 </Button>
-                {!approved && (
-                  <Button
-                    disabled={busy || !actionReady}
-                    onClick={() =>
-                      void save(
-                        () => api.approve(month),
-                        "Payroll approved and locked.",
-                        true,
-                      )
-                    }
-                  >
-                    <LockKeyhole size={16} /> Approve and lock
-                  </Button>
-                )}
-              </div>
-            </header>
+              )}
+            </div>
             {approved && (
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3 border-t pt-3">
                 <div>

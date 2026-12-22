@@ -161,6 +161,18 @@ async function call(op, x = {}) {
       throw Error("Password hide failed");
     await click("Sign in");
     await t.locator("tbody tr").first().waitFor();
+    if (
+      !(await t
+        .locator("html")
+        .evaluate((html) => html.classList.contains("dark")))
+    )
+      throw Error("Clockdesk must start in the dark theme for a fresh profile");
+    const guide = t.getByRole("region", { name: "What you can do" });
+    await guide.locator("summary").click();
+    await guide
+      .getByText("See arrivals, departures and late employees")
+      .waitFor();
+    await guide.locator("summary").click();
     await snap("Holiday");
     await t.getByRole("combobox").selectOption("Holiday");
     if ((await t.locator("tbody tr").count()) !== 24)
@@ -480,6 +492,13 @@ async function call(op, x = {}) {
       throw Error("Break rules not saved");
     await snap("Rules");
     await click("Schedule");
+    await click("Switch theme");
+    if (
+      await t
+        .locator("html")
+        .evaluate((html) => html.classList.contains("dark"))
+    )
+      throw Error("Light theme switch failed");
     await click("Switch theme");
     await click("Add shift");
 

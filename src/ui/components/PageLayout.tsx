@@ -1,5 +1,5 @@
 import { useEffect, useId, type ReactNode } from "react";
-import { ArrowLeft, Check, Info } from "lucide-react";
+import { ArrowLeft, ChevronDown, CircleHelp } from "lucide-react";
 import { Button } from "./ui";
 
 export type Guide = { description: string; actions: string[] };
@@ -188,34 +188,20 @@ export const detailGuides: Record<string, Guide> = {
 
 export function PageGuide({ guide }: { guide: Guide }) {
   return (
-    <section
-      aria-label="What you can do"
-      className="rounded-xl border border-teal-100 bg-teal-50/60 px-4 py-3 dark:border-teal-900 dark:bg-teal-950/35"
-    >
-      <div className="flex items-start gap-3">
-        <div className="mt-0.5 text-teal-700 dark:text-teal-300">
-          <Info size={18} />
-        </div>
-        <div className="min-w-0 flex-1">
-          <h2 className="mb-1 text-sm font-semibold text-teal-950 dark:text-teal-100">
-            What you can do
-          </h2>
-          <p className="text-sm text-slate-700 dark:text-slate-300">
-            {guide.description}
-          </p>
-          <ul className="mt-2 flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-slate-700 dark:text-slate-300">
-            {guide.actions.map((action) => (
-              <li key={action} className="flex items-start gap-1.5">
-                <Check
-                  size={13}
-                  className="mt-0.5 shrink-0 text-teal-700 dark:text-teal-300"
-                />{" "}
-                <span>{action}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
+    <section aria-label="What you can do" className="page-guide">
+      <details>
+        <summary>
+          <CircleHelp size={17} className="guide-icon" />
+          <span className="guide-title">What you can do</span>
+          <span className="guide-description">{guide.description}</span>
+          <ChevronDown size={15} className="guide-chevron" />
+        </summary>
+        <ul>
+          {guide.actions.map((action) => (
+            <li key={action}>{action}</li>
+          ))}
+        </ul>
+      </details>
     </section>
   );
 }
@@ -248,19 +234,19 @@ export function DetailPage({
       data-detail-page="true"
       aria-labelledby={heading}
       role="region"
-      className={"space-y-5 " + (wide ? "" : "max-w-4xl")}
+      className={"detail-page space-y-5 " + (wide ? "" : "max-w-4xl")}
     >
       <Button
         type="button"
         variant="ghost"
-        className="-ml-2 h-9"
+        className="detail-back -ml-2 h-8"
         disabled={busy}
         onClick={onBack}
       >
         <ArrowLeft size={17} /> {backLabel}
       </Button>
       <div>
-        <h2 id={heading} className="text-2xl font-semibold tracking-tight mb-1">
+        <h2 id={heading} className="detail-title">
           {title}
         </h2>
         {context && <p>{context}</p>}

@@ -99,7 +99,7 @@ export function VirtualIds({
                 <Input
                   aria-label="Search virtual IDs"
                   className="pl-9"
-                  placeholder="Name, employee ID or department"
+                  placeholder="Name, ID or team"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                 />
@@ -139,19 +139,13 @@ export function VirtualIds({
           <p>No matching employees.</p>
         </Card>
       ) : (
-        <div
-          className={
-            id
-              ? "max-w-lg"
-              : "grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4"
-          }
-        >
+        <div className={id ? "max-w-lg" : "virtual-grid"}>
           {visible.map((card) => (
-            <div key={card.id} className="space-y-2">
+            <div key={card.id} className="virtual-card-item">
               <VirtualIdCard card={card} />
-              <div className="flex justify-end px-1">
+              <div className="virtual-card-actions">
                 <Button
-                  variant="outline"
+                  variant="ghost"
                   aria-label={"Edit virtual ID for " + card.name}
                   onClick={() => setEditing(card)}
                 >

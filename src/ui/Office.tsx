@@ -23,7 +23,7 @@ export function Rules({ db, action, busy }: any) {
         lunch for day credit. Days off are exempt.
       </p>
       <form
-        className="flex gap-4 flex-wrap items-end mt-4"
+        className="rules-grid"
         onSubmit={submit((v) =>
           action("rules", {
             half: +v.half,

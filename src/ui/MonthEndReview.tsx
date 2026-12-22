@@ -129,7 +129,7 @@ export function MonthEndReview({
       </Card>
       {review ? (
         <>
-          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+          <div className="attendance-metrics">
             {[
               ["Needs attention", review.counts.attention],
               ["Employees in scope", review.employees],
@@ -138,7 +138,7 @@ export function MonthEndReview({
             ].map(([label, value]) => (
               <Card key={label} className="p-4">
                 <p className="text-xs">{label}</p>
-                <strong className="block mt-1 text-xl">{value}</strong>
+                <strong className="stat-value">{value}</strong>
               </Card>
             ))}
           </div>

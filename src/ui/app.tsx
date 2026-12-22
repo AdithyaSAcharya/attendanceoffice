@@ -345,7 +345,7 @@ function App() {
   useEffect(() => {
     document.documentElement.classList.toggle(
       "dark",
-      localStorage.theme === "dark",
+      localStorage.clockdeskTheme !== "light",
     );
     execute(refresh);
   }, []);
@@ -510,18 +510,17 @@ function App() {
       aria-label="Switch theme"
       className="px-3"
       onClick={() =>
-        (localStorage.theme = document.documentElement.classList.toggle("dark")
-          ? "dark"
-          : "light")
+        (localStorage.clockdeskTheme =
+          document.documentElement.classList.toggle("dark") ? "dark" : "light")
       }
     >
       <Theme size={19} />
     </Button>
   );
   const brand = (
-    <div className="flex items-center gap-2.5 text-xl tracking-tight font-bold">
-      <span className="bg-teal-400 text-teal-950 rounded-xl p-1.5">
-        <Clock3 size={23} />
+    <div className="workspace-brand">
+      <span className="brand-mark">
+        <Clock3 size={19} strokeWidth={2.3} />
       </span>
       Clockdesk
     </div>
@@ -630,7 +629,7 @@ function App() {
   return (
     <>
       {!admin ? (
-        <div className="min-h-screen bg-gradient-to-br from-teal-50 via-slate-50 to-blue-50 dark:from-slate-950 dark:via-slate-900 dark:to-teal-950 p-8">
+        <div className="station-shell min-h-screen p-8">
           <header className="items-center">
             {brand}
             <span className="ml-auto text-xs">{mode}</span>
@@ -645,10 +644,10 @@ function App() {
               </Button>
             )}
           </header>
-          <Card className="mx-auto max-w-md mt-12 p-7 space-y-5">
+          <Card className="station-card mx-auto max-w-lg mt-12 p-8 space-y-5">
             {access ? (
               <>
-                <LockKeyhole className="text-teal-600" size={30} />
+                <LockKeyhole className="station-symbol" size={30} />
                 <h1>{status.setup ? "Set up Clockdesk" : "Admin sign in"}</h1>
                 <PageGuide
                   guide={{
@@ -679,7 +678,7 @@ function App() {
             ) : (
               <div className="text-center space-y-5">
                 <Time />
-                <Fingerprint size={82} className="mx-auto text-teal-600" />
+                <Fingerprint size={64} className="mx-auto station-symbol" />
                 <PageGuide
                   guide={{
                     description: status.demo
@@ -722,15 +721,15 @@ function App() {
         </div>
       ) : (
         <>
-          <aside className="fixed inset-y-0 left-0 w-52 xl:w-60 overflow-y-auto bg-[#102e30] text-white py-5 px-3 flex flex-col gap-5">
-            <div className="pl-2">{brand}</div>
-            <nav className="grid gap-1" aria-label="Main navigation">
+          <aside className="workspace-sidebar">
+            <div className="sidebar-brand">{brand}</div>
+            <nav className="sidebar-nav" aria-label="Main navigation">
               {nav.map((p, i) => {
                 const Icon = icons[i];
                 return (
                   <React.Fragment key={p}>
                     {[0, 4, 7, 8].includes(i) && (
-                      <p className="px-3 pt-2 pb-1 text-[10px] uppercase font-semibold tracking-wider text-teal-100/50">
+                      <p className="sidebar-group">
                         {i === 0
                           ? "Office"
                           : i === 4
@@ -744,43 +743,39 @@ function App() {
                       key={p}
                       aria-current={page === p ? "page" : undefined}
                       variant="ghost"
-                      className={
-                        "justify-start gap-3 h-10 px-3 rounded-lg hover:bg-white/10 dark:hover:bg-white/10 " +
-                        (page === p
-                          ? "bg-teal-300/15 text-teal-200"
-                          : "text-slate-200")
-                      }
+                      className="sidebar-link"
                       onClick={() => open(p)}
                     >
-                      <Icon size={18} />
+                      <Icon size={17} strokeWidth={1.8} />
                       {names[i]}
                     </Button>
                   </React.Fragment>
                 );
               })}
             </nav>
-            <div className="mt-auto text-xs px-2 text-teal-100/80 space-y-3">
+            <div className="sidebar-meta">
               <div className="flex gap-2 items-center">
                 <Database size={16} />
                 Saved on this computer
               </div>
-              <div className="border-t border-white/15 pt-4 text-white">
+              <div className="sidebar-account">
                 <strong className="break-words">{db.operator} · Admin</strong>
-                <p className="text-teal-100/80 mt-1">{mode}</p>
+                <p className="mt-1">{mode}</p>
               </div>
             </div>
             <Button
-              className="bg-white/10 hover:bg-white/20"
+              variant="outline"
+              className="sidebar-lock"
               onClick={() => action("lock")}
             >
               <LockKeyhole size={16} />
               Lock screen
             </Button>
           </aside>
-          <main className="ml-52 xl:ml-60 px-6 py-6 xl:px-9 space-y-5 max-w-[1800px]">
-            <header className="items-center flex-wrap justify-between border-b pb-4">
+          <main className="workspace-main">
+            <header className="workspace-header">
               <div className="mr-auto">
-                <p className="mb-1 text-[13px]">
+                <p className="workspace-date">
                   {new Date().toLocaleDateString("en-GB", {
                     dateStyle: "full",
                   })}
@@ -808,7 +803,11 @@ function App() {
                 </Button>
               )}
             </header>
-            <div key={pageVisit} hidden={!!kind} className="space-y-5">
+            <div
+              key={pageVisit}
+              hidden={!!kind}
+              className="workspace-content space-y-5"
+            >
               {!selectedEmployee &&
                 !["Payroll", "Leave", "Virtual IDs"].includes(page) &&
                 pageGuides[page] && <PageGuide guide={pageGuides[page]} />}
@@ -883,11 +882,18 @@ function App() {
                 />
               )}
               {page === "Employees" && !selectedEmployee && (
-                <Card>
-                  <header className="items-center mb-4">
+                <Card className="p-0">
+                  <header className="table-toolbar">
+                    <div className="mr-auto">
+                      <h2 className="mb-1">Employee directory</h2>
+                      <p className="text-xs">
+                        {people.length} {archived ? "archived" : "active"}{" "}
+                        employees
+                      </p>
+                    </div>
                     <Find q={search} set={searchFor} />
                     <Button
-                      className="ml-auto"
+                      className="directory-tab"
                       variant={archived ? "ghost" : "outline"}
                       onClick={() => archive(false)}
                     >
@@ -895,6 +901,7 @@ function App() {
                     </Button>
                     <Button
                       variant={archived ? "outline" : "ghost"}
+                      className="directory-tab"
                       onClick={() => archive(true)}
                     >
                       Archived
@@ -918,7 +925,7 @@ function App() {
                           <ChevronRight
                             size={15}
                             aria-hidden="true"
-                            className="shrink-0 text-teal-600"
+                            className="shrink-0 muted-icon"
                           />
                         </button>
                       ),
@@ -953,8 +960,8 @@ function App() {
                 </Card>
               )}
               {page === "Schedule" && (
-                <Card>
-                  <header className="items-center mb-5">
+                <Card className="p-0">
+                  <header className="table-toolbar">
                     {["Shifts", "Departments", "Holidays"].map((n) => (
                       <Button
                         key={n}
@@ -1632,10 +1639,7 @@ function App() {
         </>
       )}
       {notification && !kind && (
-        <div
-          role="status"
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-slate-800 text-white px-6 py-4 rounded-xl shadow-xl z-10"
-        >
+        <div role="status" className="workspace-toast">
           {notification}
         </div>
       )}

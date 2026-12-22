@@ -239,13 +239,21 @@ export function Leave({
         </div>
         {selected && (
           <div className="pt-4 border-t flex flex-wrap items-center justify-between gap-4">
-            <div className="rounded-lg bg-teal-50 dark:bg-teal-950 px-4 py-3">
-              <strong className="text-base">
-                {balance.remaining} paid days left
-              </strong>
-              <p className="mt-1">
-                {balance.used} booked of {balance.allowance} days
-              </p>
+            <div className="leave-summary">
+              <div>
+                <strong>{balance.allowance}</strong>
+                <p>Annual allowance</p>
+              </div>
+              <div>
+                <strong>{balance.used}</strong>
+                <p>Paid days booked</p>
+              </div>
+              <div className="leave-remaining">
+                <strong>
+                  {balance.remaining}
+                  <span className="leave-metric-caption"> paid days left</span>
+                </strong>
+              </div>
             </div>
             <div className="flex flex-wrap gap-2">
               {selected.active === 1 && (

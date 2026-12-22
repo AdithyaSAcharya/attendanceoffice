@@ -12,21 +12,14 @@ export function VirtualIdCard({ card }: { card: VirtualId }) {
   return (
     <article
       aria-label={"Virtual ID for " + card.name}
-      className="rounded-xl border border-slate-200 bg-white overflow-hidden shadow-sm dark:bg-slate-900 flex flex-col"
+      className="virtual-card"
     >
-      <div className="flex items-center justify-between gap-3 bg-[#102e30] text-white px-4 py-3">
+      <div className="virtual-card-header">
         <div className="flex items-center gap-2 font-semibold">
           <IdCard size={19} /> Clockdesk{" "}
-          <span className="font-normal text-teal-100/80">· Employee ID</span>
+          <span className="font-normal text-xs">· Employee ID</span>
         </div>
-        <span
-          className={
-            "inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs " +
-            (card.active
-              ? "bg-teal-100/15 text-teal-100"
-              : "bg-white/10 text-slate-200")
-          }
-        >
+        <span className={"pill " + (card.active ? "Open" : "")}>
           {card.active ? (
             <>
               <BadgeCheck size={13} /> Active
@@ -44,10 +37,7 @@ export function VirtualIdCard({ card }: { card: VirtualId }) {
             className="h-24 w-24 rounded-lg object-cover border shrink-0"
           />
         ) : (
-          <div
-            aria-label="Photo missing"
-            className="h-24 w-24 rounded-lg bg-teal-50 text-teal-800 flex items-center justify-center text-2xl font-semibold border shrink-0 dark:bg-teal-950 dark:text-teal-300"
-          >
+          <div aria-label="Photo missing" className="virtual-photo-placeholder">
             {initials || "—"}
           </div>
         )}
@@ -59,9 +49,7 @@ export function VirtualIdCard({ card }: { card: VirtualId }) {
             {card.designation || card.department}
           </p>
           <div className="mt-3 text-xs text-slate-500">Employee ID</div>
-          <div className="tracking-wide font-semibold text-teal-700 dark:text-teal-300 break-all">
-            {card.id}
-          </div>
+          <div className="virtual-id-number break-all">{card.id}</div>
         </div>
       </div>
       <dl className="grid grid-cols-2 gap-x-3 gap-y-3 border-t p-4">
@@ -92,7 +80,6 @@ export function VirtualIdCard({ card }: { card: VirtualId }) {
           </div>
         )}
       </dl>
-      <div className="h-1.5 mt-auto bg-teal-600" />
     </article>
   );
 }

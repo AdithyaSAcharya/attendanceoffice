@@ -3,14 +3,13 @@ import { Slot } from "@radix-ui/react-slot";
 import { cva } from "class-variance-authority";
 import { twMerge } from "tailwind-merge";
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 disabled:pointer-events-none disabled:opacity-50 h-10 px-4 py-2",
+  "ui-button inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors disabled:pointer-events-none h-9 px-3 py-2",
   {
     variants: {
       variant: {
-        default: "bg-teal-700 text-white hover:bg-teal-800 shadow-sm",
-        outline:
-          "border bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800",
-        ghost: "hover:bg-slate-100 dark:hover:bg-slate-800",
+        default: "ui-button-primary",
+        outline: "ui-button-outline",
+        ghost: "ui-button-ghost",
       },
     },
     defaultVariants: { variant: "default" },
@@ -30,8 +29,7 @@ export function Button({
     <C className={twMerge(buttonVariants({ variant }), className)} {...props} />
   );
 }
-const field =
-  "flex h-10 w-full rounded-lg border bg-white dark:bg-slate-950 px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500";
+const field = "ui-field flex h-9 w-full rounded-md border px-3 py-2 text-sm";
 export function Input({ className, ...p }: React.ComponentProps<"input">) {
   return <input className={twMerge(field, className)} {...p} />;
 }
@@ -45,7 +43,7 @@ export function Card({ className, ...p }: React.ComponentProps<"div">) {
   return (
     <div
       className={twMerge(
-        "rounded-xl border bg-white dark:bg-slate-900 shadow-sm p-5 overflow-auto",
+        "ui-card rounded-xl border p-5 overflow-auto",
         className,
       )}
       {...p}

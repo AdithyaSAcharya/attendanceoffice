@@ -327,7 +327,7 @@ export function EmployeeDetails({
         <ArrowLeft size={16} /> Back to employees
       </Button>
       <PageGuide guide={pageGuides["Employee details"]} />
-      <Card className="space-y-5">
+      <Card className="profile-summary space-y-5">
         <header className="items-center justify-between">
           <div className="flex items-center flex-wrap gap-3">
             <Person x={employee} />
@@ -373,16 +373,16 @@ export function EmployeeDetails({
 
       <section aria-label="Employee detail sections" className="space-y-3">
         <h2 className="mb-0">Employee records</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        <div className="profile-links grid grid-cols-1 sm:grid-cols-2 gap-3">
           {sections.map(({ label, description, icon: Icon, open }) => (
             <button
               key={label}
               type="button"
               aria-label={label}
               onClick={open}
-              className="rounded-xl border bg-white dark:bg-slate-900 p-4 flex items-center gap-3 text-left shadow-sm hover:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500"
+              className="profile-link"
             >
-              <span className="flex items-center justify-center shrink-0 h-10 w-10 rounded-lg bg-teal-50 text-teal-700 dark:bg-teal-950 dark:text-teal-300">
+              <span className="profile-link-icon">
                 <Icon size={19} />
               </span>
               <span className="min-w-0 flex-1">
