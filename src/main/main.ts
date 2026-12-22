@@ -39,6 +39,7 @@ import { monthReview, reviewFlags } from "../shared/monthReview";
 import { draftReminder, findRecords, summarizeMonth } from "./assistant";
 import { open } from "./store";
 import { payrollStore } from "./payroll";
+import { payrollWorkbook, salarySlipHtml } from "./payrollDocuments";
 import { maskPersonal, mergePersonal } from "./personal";
 import { personalPatchSchema } from "../shared/personal";
 import { virtualIdStore, loadIdPhoto } from "./virtualIds";
@@ -485,6 +486,136 @@ else
         }
         case "payrollReview":
           return payroll.review(r.month);
+        case "payrollApprove": {
+          const ready = payroll.readyForApproval(r.month);
+          const net = ready.employees.reduce(
+            (sum, employee) => sum + (employee.calculation?.net ?? 0),
+            0,
+          );
+          const confirmation = await dialog.showMessageBox(win, {
+            type: "question",
+            message: "Approve and lock payroll for " + r.month + "?",
+            detail:
+              ready.employees.length +
+              " employee salaries · Net " +
+              new Intl.NumberFormat("en-IN", {
+                style: "currency",
+                currency: "INR",
+              }).format(net / 100) +
+              ". Subsequent attendance and salary edits will not change this approved payroll.",
+            buttons: ["Cancel", "Approve and lock"],
+            defaultId: 0,
+            cancelId: 0,
+          });
+          if (confirmation.response !== 1) return;
+          requireAdmin();
+          db.transaction(() => {
+            payroll.approve(r.month, operator);
+            log(
+              "",
+              r.month + "-01",
+              "Approved and locked payroll for " + r.month,
+              "Payroll approved",
+              operator,
+              account,
+              "Manual",
+            );
+          })();
+          return "approved";
+        }
+        case "payrollRecordPayment":
+          db.transaction(() => {
+            payroll.recordPayment(r.payment, operator);
+            log(
+              r.payment.id,
+              r.payment.month + "-01",
+              "Recorded salary payment",
+              "Payroll payment recorded",
+              operator,
+              account,
+              "Manual",
+            );
+          })();
+          return "saved";
+        case "payrollClearPayment":
+          db.transaction(() => {
+            payroll.clearPayment(r.month, r.id);
+            log(
+              r.id,
+              r.month + "-01",
+              r.reason,
+              "Payroll payment reversed",
+              operator,
+              account,
+              "Manual",
+            );
+          })();
+          return "saved";
+        case "payrollExcel": {
+          const report = payroll.review(r.month);
+          const { filePath } = await dialog.showSaveDialog(win, {
+            title: "Export monthly payroll",
+            defaultPath:
+              "Payroll-" +
+              r.month +
+              (report.approval ? "" : "-Draft") +
+              ".xlsx",
+            filters: [{ name: "Excel workbook", extensions: ["xlsx"] }],
+          });
+          if (!filePath) return;
+          requireAdmin();
+          const bytes = await payrollWorkbook(
+            r.month,
+            report,
+          ).xlsx.writeBuffer();
+          requireAdmin();
+          safeWrite(filePath, Buffer.from(bytes));
+          return "saved";
+        }
+        case "payrollSlip": {
+          const report = payroll.review(r.month);
+          const employee = report.employees.find((item) => item.id === r.id);
+          if (!employee?.calculation)
+            throw Error(
+              "Assign a salary grade before generating a salary slip",
+            );
+          const { filePath } = await dialog.showSaveDialog(win, {
+            title: "Save salary slip",
+            defaultPath:
+              "Salary-" +
+              r.id +
+              "-" +
+              r.month +
+              (report.approval ? "" : "-Draft") +
+              ".pdf",
+            filters: [{ name: "PDF document", extensions: ["pdf"] }],
+          });
+          if (!filePath) return;
+          requireAdmin();
+          const printer = new BrowserWindow({
+            show: false,
+            webPreferences: {
+              contextIsolation: true,
+              nodeIntegration: false,
+              sandbox: true,
+            },
+          });
+          try {
+            await printer.loadURL(
+              "data:text/html;charset=utf-8," +
+                encodeURIComponent(salarySlipHtml(r.month, report, employee)),
+            );
+            const bytes = await printer.webContents.printToPDF({
+              pageSize: "A4",
+              printBackground: true,
+            });
+            requireAdmin();
+            safeWrite(filePath, bytes);
+          } finally {
+            printer.destroy();
+          }
+          return "saved";
+        }
         case "salaryPlan":
           db.transaction(() => {
             payroll.savePlan(r.plan);
@@ -868,7 +999,7 @@ else
           try {
             if (
               copy.pragma("integrity_check", { simple: true }) !== "ok" ||
-              ![1, 2, 3, 4, 5, 6, 7, 8].includes(
+              ![1, 2, 3, 4, 5, 6, 7, 8, 9].includes(
                 Number(copy.pragma("user_version", { simple: true })),
               ) ||
               (copy.pragma("foreign_key_check") as unknown[]).length > 0 ||
@@ -916,10 +1047,17 @@ else
               "salary_assignments",
               "salary_adjustments",
               "employee_virtual_ids",
+              "payroll_approvals",
+              "payroll_payments",
             ];
             db.transaction(() => {
               for (const t of [...tables].reverse()) run("DELETE FROM " + t);
               for (const t of tables) {
+                if (
+                  ["payroll_approvals", "payroll_payments"].includes(t) &&
+                  Number(copy.pragma("user_version", { simple: true })) < 9
+                )
+                  continue;
                 if (
                   t === "employee_virtual_ids" &&
                   Number(copy.pragma("user_version", { simple: true })) < 8

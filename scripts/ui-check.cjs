@@ -12,16 +12,23 @@ const electron = {
     quit() {},
   },
   BrowserWindow: class {
-    constructor() {
-      win = this;
+    constructor(options) {
+      this.hidden = options.show === false;
+      if (!this.hidden) win = this;
     }
-    webContents = { on() {}, setWindowOpenHandler() {}, mainFrame: {} };
+    webContents = {
+      on() {},
+      setWindowOpenHandler() {},
+      mainFrame: {},
+      printToPDF: async () => Buffer.from("%PDF-1.4 test fixture"),
+    };
     on(_, fn) {
-      close = fn;
+      if (!this.hidden) close = fn;
     }
     loadURL(url) {
       this.webContents.mainFrame.url = url;
     }
+    destroy() {}
   },
   session: { defaultSession: { setPermissionRequestHandler() {} } },
   ipcMain: {
@@ -41,6 +48,7 @@ const electron = {
   },
   dialog: {
     showSaveDialog: (_, opt) => ({ filePath: path.join(dir, opt.defaultPath) }),
+    showMessageBox: () => ({ response: 1 }),
   },
 };
 new Function("require", "__dirname", fs.readFileSync("out/main.cjs", "utf8"))(
@@ -485,6 +493,68 @@ async function call(op, x = {}) {
     await click("Correct Asha Rao");
     await t.fill("dialog input[name=reason]", "Example correction");
     await click("Save correction");
+    const approvalMonth = String(Number(day.slice(0, 4)) - 1) + "-01";
+    const approvalDay = approvalMonth + "-31";
+    await call("employee", {
+      id: "PAY-DEMO",
+      name: "Payroll Test Employee",
+      department: "General",
+      shift: "Standard",
+      phone: "",
+      joined: approvalDay,
+    });
+    await call("correct", {
+      id: "PAY-DEMO",
+      day: approvalDay,
+      arrival: "09:00",
+      departure: "18:00",
+      reason: "Training payroll",
+    });
+    await call("salaryPlan", {
+      plan: {
+        grade: "Final salary grade",
+        effective: approvalMonth,
+        basis: "monthly",
+        rate: 3500000,
+        components: [],
+      },
+    });
+    await call("salaryAssign", {
+      id: "PAY-DEMO",
+      effective: approvalMonth,
+      grade: "Final salary grade",
+      rate: null,
+    });
+    await click("Payroll");
+    await t.getByLabel("Payroll month").fill(approvalMonth);
+    await click("Approve and lock");
+    await t
+      .getByRole("heading", { name: "Approved payroll", exact: true })
+      .waitFor();
+    await click("Export payroll Excel");
+    if (!fs.existsSync(path.join(dir, "Payroll-" + approvalMonth + ".xlsx")))
+      throw Error("Approved payroll Excel missing");
+    await t.getByLabel("Select payroll employee").selectOption("PAY-DEMO");
+    await t.getByText("Approved and locked salary", { exact: false }).waitFor();
+    await t
+      .getByLabel("Payment reference (optional)")
+      .fill("Synthetic payment");
+    await click("Record as paid");
+    await t.getByText("Paid · ₹35,000.00", { exact: true }).waitFor();
+    await click("Download salary slip");
+    if (
+      !fs.existsSync(
+        path.join(dir, "Salary-PAY-DEMO-" + approvalMonth + ".pdf"),
+      )
+    )
+      throw Error("Salary PDF missing");
+    await click("Mark unpaid");
+    await t
+      .getByLabel("Reason for marking unpaid")
+      .fill("Synthetic correction");
+    await click("Confirm unpaid");
+    await t.getByText("Unpaid · ₹35,000.00", { exact: true }).waitFor();
+    await snap("Payroll-approved");
     await click("Lock screen");
     console.log(
       fs.readdirSync(dir),

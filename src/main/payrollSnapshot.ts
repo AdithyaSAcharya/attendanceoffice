@@ -1,0 +1,102 @@
+import { z } from "zod";
+import {
+  salaryPlanSchema,
+  monthSchema,
+  type PayrollReview,
+} from "../shared/payroll";
+
+const count = z.number().int().nonnegative();
+const quantity = z.number().nonnegative();
+const money = z.number().int().nonnegative();
+const facts = z.object({
+  calendarDays: count,
+  workingDays: count,
+  activeDays: count,
+  payableDays: quantity,
+  payableCalendarDays: quantity,
+  workedMinutes: count,
+  overtimeMinutes: count,
+  lateMinutes: count,
+  lateDays: count,
+  absentDays: count,
+  halfDays: count,
+  shortDays: count,
+  earlyMinutes: count,
+  excessBreakMinutes: count,
+  unpaidLeaveDays: count,
+  paidLeaveDays: count,
+  incompleteDays: count,
+  pendingDays: count,
+});
+const calculation = z
+  .object({
+    lines: z
+      .array(
+        z.object({
+          name: z.string(),
+          kind: z.enum(["earning", "deduction"]),
+          quantity,
+          rate: money,
+          basis: z.string(),
+          amount: money,
+        }),
+      )
+      .min(1),
+    gross: money,
+    deductions: money,
+    net: z.number().int().nonnegative(),
+  })
+  .refine(
+    (value) =>
+      value.gross ===
+        value.lines
+          .filter((line) => line.kind === "earning")
+          .reduce((sum, line) => sum + line.amount, 0) &&
+      value.deductions ===
+        value.lines
+          .filter((line) => line.kind === "deduction")
+          .reduce((sum, line) => sum + line.amount, 0) &&
+      value.net === value.gross - value.deductions,
+  );
+const employee = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  department: z.string(),
+  active: z.number().int().min(0).max(1),
+  assignment: z.object({
+    id: z.string(),
+    grade: z.string(),
+    effective: monthSchema,
+    rate: money.nullable(),
+  }),
+  facts,
+  calculation,
+  adjustment: z
+    .object({
+      id: z.string(),
+      month: monthSchema,
+      earning: money,
+      deduction: money,
+      reason: z.string(),
+    })
+    .optional(),
+});
+const snapshot = z
+  .object({
+    plans: z.array(salaryPlanSchema),
+    employees: z.array(employee).min(1),
+  })
+  .refine(
+    (value) =>
+      new Set(value.employees.map((item) => item.id)).size ===
+        value.employees.length &&
+      value.employees.every(
+        (item) =>
+          item.id === item.assignment.id &&
+          value.plans.some((plan) => plan.grade === item.assignment.grade),
+      ),
+  );
+
+export function parsePayrollSnapshot(input: unknown): PayrollReview {
+  return snapshot.parse(input);
+}

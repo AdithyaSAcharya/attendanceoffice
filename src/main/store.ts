@@ -13,7 +13,7 @@ import {
 } from "../shared/domain";
 export function open(path: string) {
   const db = new Database(path);
-  if (Number(db.pragma("user_version", { simple: true })) > 8)
+  if (Number(db.pragma("user_version", { simple: true })) > 9)
     throw Error("Newer database");
   db.pragma("secure_delete=ON");
   // Older CHECK constraints reject both overnight shift definitions and next-day punches.

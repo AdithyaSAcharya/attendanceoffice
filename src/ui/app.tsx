@@ -82,6 +82,12 @@ const payrollAPI: PayrollAPI = {
   plan: (plan) => invoke("salaryPlan", { plan }),
   assign: (value) => invoke("salaryAssign", value),
   adjust: (value) => invoke("salaryAdjust", value),
+  approve: (month) => invoke("payrollApprove", { month }),
+  excel: (month) => invoke("payrollExcel", { month }),
+  slip: (month, id) => invoke("payrollSlip", { month, id }),
+  recordPayment: (payment) => invoke("payrollRecordPayment", { payment }),
+  clearPayment: (month, id, reason) =>
+    invoke("payrollClearPayment", { month, id, reason }),
 };
 async function invokeAssistant<T>(
   request: AssistantRequest,

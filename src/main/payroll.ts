@@ -1,5 +1,10 @@
 import {
   calculatePay,
+  hasPayrollActivity,
+  paymentInputSchema,
+  type PaymentInput,
+  type PayrollPayment,
+  type PayrollApproval,
   salaryPlanSchema,
   type Adjustment,
   type PayrollReview,
@@ -7,6 +12,8 @@ import {
   type SalaryPlan,
 } from "../shared/payroll";
 import type { open } from "./store";
+import { dateKey } from "../shared/domain";
+import { parsePayrollSnapshot } from "./payrollSnapshot";
 
 type Store = ReturnType<typeof open>;
 export function payrollStore(
@@ -23,7 +30,17 @@ export function payrollStore(
       salaryPlanSchema.parse({ ...row, components: JSON.parse(row.components) })
     );
   }
+  function approvalAt(
+    month: string,
+  ): (PayrollApproval & { snapshot: string }) | undefined {
+    return store.all("SELECT * FROM payroll_approvals WHERE month=?", month)[0];
+  }
+  function requireDraft(month: string) {
+    if (approvalAt(month))
+      throw Error("This payroll month is approved and locked");
+  }
   function savePlan(plan: SalaryPlan) {
+    requireDraft(plan.effective);
     if (
       !store.all("SELECT 1 FROM salary_plans WHERE grade=?", plan.grade)
         .length &&
@@ -43,6 +60,7 @@ export function payrollStore(
     );
   }
   function assign(item: SalaryAssignment) {
+    requireDraft(item.effective);
     if (!store.all("SELECT id FROM employees WHERE id=?", item.id).length)
       throw Error("Employee not found");
     if (!planAt(item.grade, item.effective))
@@ -56,6 +74,7 @@ export function payrollStore(
     );
   }
   function adjust(item: Adjustment) {
+    requireDraft(item.month);
     if (!store.all("SELECT id FROM employees WHERE id=?", item.id).length)
       throw Error("Employee not found");
     if ((item.earning || item.deduction) && !item.reason)
@@ -86,7 +105,7 @@ export function payrollStore(
       item.reason,
     );
   }
-  function review(month: string): PayrollReview {
+  function draft(month: string): PayrollReview {
     const plans = store
       .all(
         "SELECT DISTINCT grade FROM salary_plans WHERE effective<=? ORDER BY grade",
@@ -116,6 +135,7 @@ export function payrollStore(
       return {
         id: employee.id,
         name: employee.name,
+        department: employee.department ?? "",
         active: employee.active,
         assignment,
         facts: attendance,
@@ -128,5 +148,106 @@ export function payrollStore(
     });
     return { plans, employees };
   }
-  return { savePlan, assign, adjust, review };
+  function review(month: string): PayrollReview {
+    const approved = approvalAt(month);
+    if (!approved) return draft(month);
+    const frozen = parsePayrollSnapshot(JSON.parse(approved.snapshot));
+    const payments = new Map<string, PayrollPayment>(
+      store
+        .all("SELECT * FROM payroll_payments WHERE month=?", month)
+        .map((row) => [row.id, row]),
+    );
+    return {
+      ...frozen,
+      approval: {
+        month: approved.month,
+        approvedAt: approved.approvedAt,
+        approvedBy: approved.approvedBy,
+      },
+      employees: frozen.employees.map((employee) => ({
+        ...employee,
+        payment: payments.get(employee.id),
+      })),
+    };
+  }
+  function readyForApproval(month: string) {
+    requireDraft(month);
+    if (month >= dateKey().slice(0, 7))
+      throw Error("Approve payroll after the calendar month ends");
+    const current = draft(month);
+    const employees = current.employees.filter(hasPayrollActivity);
+    if (!employees.length)
+      throw Error("There are no employees with payroll activity this month");
+    if (employees.some((employee) => !employee.calculation))
+      throw Error("Assign salary grades to all employees before approval");
+    if (
+      employees.some(
+        (employee) =>
+          employee.facts.incompleteDays || employee.facts.pendingDays,
+      )
+    )
+      throw Error("Resolve incomplete attendance before approval");
+    if (employees.some((employee) => (employee.calculation?.net ?? 0) < 0))
+      throw Error("Review deductions exceeding gross salary before approval");
+    return parsePayrollSnapshot({ plans: current.plans, employees });
+  }
+  function approve(month: string, operator: string) {
+    const snapshot = readyForApproval(month);
+    store.run(
+      "INSERT INTO payroll_approvals VALUES(?,?,?,?)",
+      month,
+      new Date().toISOString(),
+      operator,
+      JSON.stringify(snapshot),
+    );
+    return review(month);
+  }
+  function payableEmployee(month: string, id: string) {
+    const current = review(month);
+    if (!current.approval)
+      throw Error("Approve payroll before recording payments");
+    const employee = current.employees.find((item) => item.id === id);
+    if (!employee?.calculation)
+      throw Error("Employee is not included in approved payroll");
+    if (employee.calculation.net <= 0)
+      throw Error("No amount is due for this employee");
+    return employee;
+  }
+  function recordPayment(input: PaymentInput, operator: string) {
+    const payment = paymentInputSchema.parse(input);
+    payableEmployee(payment.month, payment.id);
+    if (payment.paidDate > dateKey())
+      throw Error("Payment date cannot be in the future");
+    store.run(
+      "INSERT INTO payroll_payments VALUES(?,?,?,?,?,?,?) ON CONFLICT(month,id) DO UPDATE SET paidDate=excluded.paidDate,method=excluded.method,reference=excluded.reference,recordedBy=excluded.recordedBy,recordedAt=excluded.recordedAt",
+      payment.month,
+      payment.id,
+      payment.paidDate,
+      payment.method,
+      payment.reference,
+      operator,
+      new Date().toISOString(),
+    );
+  }
+  function clearPayment(month: string, id: string) {
+    payableEmployee(month, id);
+    if (
+      !store.run(
+        "DELETE FROM payroll_payments WHERE month=? AND id=?",
+        month,
+        id,
+      ).changes
+    )
+      throw Error("No payment is recorded for this employee");
+  }
+  return {
+    savePlan,
+    assign,
+    adjust,
+    review,
+    readyForApproval,
+    approve,
+    recordPayment,
+    clearPayment,
+  };
 }

@@ -201,16 +201,47 @@ export function calculatePay(
 export type PayrollEmployee = {
   id: string;
   name: string;
+  department: string;
   active: number;
   assignment?: SalaryAssignment;
   facts: PayrollFacts;
   calculation?: PayCalculation;
   adjustment?: Adjustment;
+  payment?: PayrollPayment;
+};
+export const paymentMethods = [
+  "Bank transfer",
+  "Cash",
+  "Cheque",
+  "Other",
+] as const;
+export const paymentInputSchema = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_-]{1,32}$/),
+  month: monthSchema,
+  paidDate: z.iso.date(),
+  method: z.enum(paymentMethods),
+  reference: z.string().trim().max(100),
+});
+export type PaymentInput = z.infer<typeof paymentInputSchema>;
+export type PayrollPayment = PaymentInput & {
+  recordedBy: string;
+  recordedAt: string;
+};
+export type PayrollApproval = {
+  month: string;
+  approvedAt: string;
+  approvedBy: string;
 };
 export type PayrollReview = {
   plans: SalaryPlan[];
   employees: PayrollEmployee[];
+  approval?: PayrollApproval;
 };
+export function paymentStatus(employee: PayrollEmployee, approved: boolean) {
+  if (!approved) return "Draft";
+  if (employee.calculation?.net === 0) return "No amount due";
+  return employee.payment ? "Paid" : "Unpaid";
+}
 
 // An adjustment can be part of a final settlement even after employment ends.
 export function hasPayrollActivity(employee: PayrollEmployee) {

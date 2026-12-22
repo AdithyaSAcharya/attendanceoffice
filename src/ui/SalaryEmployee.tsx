@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { FileText } from "lucide-react";
+import { PayrollPayment } from "./PayrollPayment";
 import { currency, toPaise } from "./SalaryPlanForm";
 import { Button, Card, Input, NativeSelect } from "./components/ui";
 import {
@@ -6,6 +8,7 @@ import {
   unpaidWorkingDays,
   type Adjustment,
   type PayrollEmployee,
+  type PaymentInput,
   type SalaryAssignment,
   type SalaryPlan,
 } from "../shared/payroll";
@@ -15,6 +18,10 @@ export function SalaryEmployee({
   plans,
   month,
   busy,
+  locked,
+  onSlip,
+  recordPayment,
+  clearPayment,
   assign,
   adjust,
 }: {
@@ -22,6 +29,10 @@ export function SalaryEmployee({
   plans: SalaryPlan[];
   month: string;
   busy: boolean;
+  locked: boolean;
+  onSlip: () => Promise<boolean>;
+  recordPayment: (value: PaymentInput) => Promise<boolean>;
+  clearPayment: (reason: string) => Promise<boolean>;
   assign: (value: SalaryAssignment) => Promise<boolean>;
   adjust: (value: Adjustment) => Promise<boolean>;
 }) {
@@ -63,79 +74,100 @@ export function SalaryEmployee({
   return (
     <div className="space-y-4">
       <Card className="space-y-4">
-        <div>
-          <h2>
-            {employee.name} · {employee.id}
-          </h2>
-          <p>
-            {employee.assignment
-              ? "Assigned to " +
-                employee.assignment.grade +
-                " since " +
-                employee.assignment.effective
-              : "No salary grade assigned"}
+        <header className="items-center justify-between">
+          <div>
+            <h2>
+              {employee.name} · {employee.id}
+            </h2>
+            <p>
+              {employee.assignment
+                ? "Assigned to " +
+                  employee.assignment.grade +
+                  " since " +
+                  employee.assignment.effective
+                : "No salary grade assigned"}
+            </p>
+          </div>
+          {calc && (
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => void onSlip()}
+            >
+              <FileText size={16} /> Download salary slip
+            </Button>
+          )}
+        </header>
+        {locked ? (
+          <p className="font-medium text-teal-700 dark:text-teal-300">
+            Approved and locked salary · {employee.assignment?.grade}
           </p>
-        </div>
-        <form
-          className="grid grid-cols-[1fr_1fr_auto] gap-3 items-end"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (busy) return;
-            void assign({
-              id: employee.id,
-              effective: month,
-              grade,
-              rate: override === "" ? null : toPaise(override),
-            });
-          }}
-        >
-          <label>
-            Salary grade
-            <NativeSelect
-              required
-              className="w-full"
-              aria-label="Salary grade"
-              value={grade}
-              onChange={(event) => {
-                const selected = event.target.value;
-                setGrade(selected);
-                setOverride(
-                  selected === employee.assignment?.grade &&
-                    employee.assignment.rate != null
-                    ? String(employee.assignment.rate / 100)
-                    : "",
-                );
+        ) : (
+          <>
+            <form
+              className="grid grid-cols-[1fr_1fr_auto] gap-3 items-end"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (busy) return;
+                void assign({
+                  id: employee.id,
+                  effective: month,
+                  grade,
+                  rate: override === "" ? null : toPaise(override),
+                });
               }}
             >
-              <option value="">Choose grade</option>
-              {plans.map((item) => (
-                <option key={item.grade} value={item.grade}>
-                  {item.grade}
-                </option>
-              ))}
-            </NativeSelect>
-          </label>
-          <label>
-            Individual rate override (₹)
-            <Input
-              type="number"
-              min="0"
-              step="0.01"
-              value={override}
-              placeholder={
-                plan ? currency(plan.rate) + " grade rate" : "Use grade rate"
-              }
-              onChange={(event) => setOverride(event.target.value)}
-            />
-          </label>
-          <Button type="submit" disabled={busy || !grade}>
-            Save assignment
-          </Button>
-        </form>
-        <p className="text-xs">
-          Leave the override empty to use the grade’s rate. Assignment changes
-          take effect from {month}.
-        </p>
+              <label>
+                Salary grade
+                <NativeSelect
+                  required
+                  className="w-full"
+                  aria-label="Salary grade"
+                  value={grade}
+                  onChange={(event) => {
+                    const selected = event.target.value;
+                    setGrade(selected);
+                    setOverride(
+                      selected === employee.assignment?.grade &&
+                        employee.assignment.rate != null
+                        ? String(employee.assignment.rate / 100)
+                        : "",
+                    );
+                  }}
+                >
+                  <option value="">Choose grade</option>
+                  {plans.map((item) => (
+                    <option key={item.grade} value={item.grade}>
+                      {item.grade}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </label>
+              <label>
+                Individual rate override (₹)
+                <Input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={override}
+                  placeholder={
+                    plan
+                      ? currency(plan.rate) + " grade rate"
+                      : "Use grade rate"
+                  }
+                  onChange={(event) => setOverride(event.target.value)}
+                />
+              </label>
+              <Button type="submit" disabled={busy || !grade}>
+                Save assignment
+              </Button>
+            </form>
+            <p className="text-xs">
+              Leave the override empty to use the grade’s rate. Assignment
+              changes take effect from {month}.
+            </p>
+          </>
+        )}
       </Card>
       {calc && (
         <>
@@ -158,6 +190,15 @@ export function SalaryEmployee({
               </Card>
             ))}
           </div>
+          {locked && (
+            <PayrollPayment
+              employee={employee}
+              month={month}
+              busy={busy}
+              record={recordPayment}
+              clear={clearPayment}
+            />
+          )}
           {(f.incompleteDays > 0 || calc.net < 0) && (
             <Card
               className="border-amber-300 text-amber-800 dark:text-amber-200"
@@ -239,64 +280,68 @@ export function SalaryEmployee({
                 ))}
               </tbody>
             </table>
-            <form
-              className="border-t pt-3 space-y-3"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (busy) return;
-                void adjust({
-                  id: employee.id,
-                  month,
-                  earning: toPaise(earning),
-                  deduction: toPaise(deduction),
-                  reason,
-                });
-              }}
-            >
-              <div>
-                <h3 className="font-semibold">Individual monthly adjustment</h3>
-                <p>
-                  Add a one-time bonus, reimbursement, or deduction for this
-                  employee.
-                </p>
-              </div>
-              <div className="grid grid-cols-[1fr_1fr_1.5fr_auto] gap-2 items-end">
-                <label>
-                  Extra earning (₹)
-                  <Input
-                    required
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={earning}
-                    onChange={(event) => setEarning(event.target.value)}
-                  />
-                </label>
-                <label>
-                  Extra deduction (₹)
-                  <Input
-                    required
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={deduction}
-                    onChange={(event) => setDeduction(event.target.value)}
-                  />
-                </label>
-                <label>
-                  Reason
-                  <Input
-                    required={Number(earning) > 0 || Number(deduction) > 0}
-                    maxLength={80}
-                    value={reason}
-                    onChange={(event) => setReason(event.target.value)}
-                  />
-                </label>
-                <Button disabled={busy} type="submit">
-                  Save adjustment
-                </Button>
-              </div>
-            </form>
+            {!locked && (
+              <form
+                className="border-t pt-3 space-y-3"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (busy) return;
+                  void adjust({
+                    id: employee.id,
+                    month,
+                    earning: toPaise(earning),
+                    deduction: toPaise(deduction),
+                    reason,
+                  });
+                }}
+              >
+                <div>
+                  <h3 className="font-semibold">
+                    Individual monthly adjustment
+                  </h3>
+                  <p>
+                    Add a one-time bonus, reimbursement, or deduction for this
+                    employee.
+                  </p>
+                </div>
+                <div className="grid grid-cols-[1fr_1fr_1.5fr_auto] gap-2 items-end">
+                  <label>
+                    Extra earning (₹)
+                    <Input
+                      required
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={earning}
+                      onChange={(event) => setEarning(event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Extra deduction (₹)
+                    <Input
+                      required
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={deduction}
+                      onChange={(event) => setDeduction(event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Reason
+                    <Input
+                      required={Number(earning) > 0 || Number(deduction) > 0}
+                      maxLength={80}
+                      value={reason}
+                      onChange={(event) => setReason(event.target.value)}
+                    />
+                  </label>
+                  <Button disabled={busy} type="submit">
+                    Save adjustment
+                  </Button>
+                </div>
+              </form>
+            )}
           </Card>
         </>
       )}

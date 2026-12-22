@@ -607,7 +607,7 @@ test("v1 upgrade retains punches, shifts and audit across restart", () => {
       const { db, report, all } = open(file);
       assert.equal(report("2024-01-02", "Daily")[0].late, 12);
       assert.equal(all("SELECT * FROM audit").length, 1);
-      assert.equal(db.pragma("user_version", { simple: true }), 8);
+      assert.equal(db.pragma("user_version", { simple: true }), 9);
       db.close();
     }
   } finally {
@@ -735,7 +735,7 @@ test("v3 constraint upgrade retains prior attendance and holiday links", () => {
           /inDate TEXT[^;]*;/,
           "PRIMARY KEY(day,id),CHECK(departure IS NULL OR departure>arrival));",
         )
-        .replace("user_version=8", "user_version=3"),
+        .replace("user_version=9", "user_version=3"),
     );
     old.exec(
       "INSERT INTO employees VALUES('N','Test','','General','Standard',1,'2024-01-01');INSERT INTO attendance VALUES('N','2024-01-01','09:00','17:00','09:00','18:00',1,'Manual');INSERT INTO holiday_work VALUES('2024-01-01','N','Test day')",
@@ -1669,5 +1669,419 @@ test("Payroll separates an ordinary in-progress shift from an overdue punch", (t
     assert.equal(s.payrollFacts("2026-04").get("DAY").payableDays, 1);
   } finally {
     s.db.close();
+  }
+});
+
+test("Final payroll approval rejects incomplete runs and freezes historical salary values", () => {
+  const s = open(":memory:");
+  try {
+    const { payrollStore } = bundle("src/main/payroll.ts");
+    const { paymentStatus } = bundle("src/shared/payroll.ts");
+    const payroll = payrollStore(s);
+    const month = "2024-01";
+    const plan = {
+      grade: "Grade 1",
+      effective: month,
+      basis: "monthly",
+      rate: 4000000,
+      components: [
+        { name: "Allowance", kind: "earning", basis: "fixed", rate: 100000 },
+      ],
+    };
+    assert.throws(
+      () => payroll.approve(dateKey().slice(0, 7), "Admin"),
+      /month ends/,
+    );
+    assert.throws(() => payroll.approve(month, "Admin"), /no employees/);
+    s.run(
+      "INSERT INTO employees VALUES('ONE','Synthetic One','','General','Standard',1,'2024-01-31')",
+    );
+    s.run(
+      "INSERT INTO employees VALUES('ZERO','Synthetic Zero','','General','Standard',1,'2024-01-31')",
+    );
+    s.snapshot(true);
+    s.record("ONE", "2024-01-31", "09:00", null, "Simulation");
+    s.record("ZERO", "2024-01-31", "09:00", "18:00", "Simulation");
+    assert.throws(
+      () => payroll.approve(month, "Admin"),
+      /Assign salary grades/,
+    );
+    payroll.savePlan(plan);
+    payroll.savePlan({ ...plan, grade: "Zero grade", rate: 0, components: [] });
+    payroll.assign({
+      id: "ONE",
+      grade: plan.grade,
+      effective: month,
+      rate: null,
+    });
+    payroll.assign({
+      id: "ZERO",
+      grade: "Zero grade",
+      effective: month,
+      rate: null,
+    });
+    assert.throws(
+      () => payroll.approve(month, "Admin"),
+      /incomplete attendance/,
+    );
+    s.record("ONE", "2024-01-31", "09:00", "18:00", "Manual");
+    payroll.adjust({
+      id: "ONE",
+      month,
+      earning: 0,
+      deduction: 5000000,
+      reason: "Synthetic adjustment",
+    });
+    assert.throws(() => payroll.approve(month, "Admin"), /exceeding gross/);
+    payroll.adjust({
+      id: "ONE",
+      month,
+      earning: 0,
+      deduction: 100000,
+      reason: "Sample deduction",
+    });
+    const payment = {
+      id: "ONE",
+      month,
+      paidDate: dateKey(),
+      method: "Bank transfer",
+      reference: "SYNTH-001",
+    };
+    assert.throws(
+      () => payroll.recordPayment(payment, "Admin"),
+      /Approve payroll/,
+    );
+    const frozen = payroll.approve(month, "Admin");
+    assert.equal(frozen.approval.approvedBy, "Admin");
+    assert.equal(
+      frozen.employees.find((x) => x.id === "ONE").calculation.net,
+      4000000,
+    );
+    assert.equal(
+      paymentStatus(
+        frozen.employees.find((x) => x.id === "ZERO"),
+        true,
+      ),
+      "No amount due",
+    );
+    assert.throws(() => payroll.approve(month, "Admin"), /locked/);
+    assert.throws(() => payroll.savePlan({ ...plan, rate: 100 }), /locked/);
+    assert.throws(
+      () =>
+        payroll.assign({
+          id: "ONE",
+          grade: "Zero grade",
+          effective: month,
+          rate: null,
+        }),
+      /locked/,
+    );
+    assert.throws(
+      () =>
+        payroll.adjust({
+          id: "ONE",
+          month,
+          earning: 1,
+          deduction: 0,
+          reason: "Test",
+        }),
+      /locked/,
+    );
+    s.record("ONE", "2024-01-31", "09:00", "12:00", "Manual");
+    s.run("UPDATE employees SET name='Renamed employee' WHERE id='ONE'");
+    payroll.savePlan({ ...plan, effective: "2024-02", rate: 5000000 });
+    assert.equal(
+      payroll.review("2024-02").plans.find((x) => x.grade === plan.grade).rate,
+      5000000,
+    );
+    assert.deepEqual(payroll.review(month).employees, frozen.employees);
+    assert.throws(
+      () =>
+        payroll.recordPayment({ ...payment, paidDate: "2099-12-31" }, "Admin"),
+      /future/,
+    );
+    assert.throws(
+      () => payroll.recordPayment({ ...payment, id: "ZERO" }, "Admin"),
+      /No amount is due/,
+    );
+    assert.throws(
+      () => payroll.recordPayment({ ...payment, id: "UNKNOWN" }, "Admin"),
+      /not included/,
+    );
+    payroll.recordPayment(payment, "Admin");
+    assert.equal(
+      paymentStatus(
+        payroll.review(month).employees.find((x) => x.id === "ONE"),
+        true,
+      ),
+      "Paid",
+    );
+    payroll.recordPayment(
+      { ...payment, method: "Cash", reference: "SYNTH-002" },
+      "Second admin",
+    );
+    assert.equal(
+      payroll.review(month).employees.find((x) => x.id === "ONE").payment
+        .reference,
+      "SYNTH-002",
+    );
+    assert.equal(s.all("SELECT count(*) n FROM payroll_payments")[0].n, 1);
+    payroll.clearPayment(month, "ONE");
+    assert.equal(
+      paymentStatus(
+        payroll.review(month).employees.find((x) => x.id === "ONE"),
+        true,
+      ),
+      "Unpaid",
+    );
+    assert.throws(() => payroll.clearPayment(month, "ONE"), /No payment/);
+  } finally {
+    s.db.close();
+  }
+});
+
+test("Approved payroll Excel, salary slips, payment status and backups work through authenticated IPC", async () => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "payroll-final-"));
+  let win,
+    close,
+    cancelApproval = false,
+    cancelExport = false,
+    printedHtml = "",
+    printerDestroyed = 0;
+  const handlers = new Map();
+  const electron = {
+    app: {
+      requestSingleInstanceLock: () => true,
+      whenReady: () => Promise.resolve(),
+      getPath: () => profile,
+      quit() {},
+    },
+    BrowserWindow: class {
+      constructor(options) {
+        this.hidden = options.show === false;
+        if (!this.hidden) win = this;
+        this.webContents = {
+          on() {},
+          setWindowOpenHandler() {},
+          mainFrame: {},
+          printToPDF: async () => Buffer.from("%PDF-1.4 synthetic fixture"),
+        };
+      }
+      on(_, fn) {
+        if (!this.hidden) close = fn;
+      }
+      async loadURL(url) {
+        if (this.hidden)
+          printedHtml = decodeURIComponent(url.slice(url.indexOf(",") + 1));
+        else this.webContents.mainFrame.url = url;
+      }
+      destroy() {
+        if (this.hidden) printerDestroyed++;
+      }
+    },
+    session: { defaultSession: { setPermissionRequestHandler() {} } },
+    ipcMain: {
+      handle(channel, fn) {
+        handlers.set(channel, fn);
+      },
+    },
+    safeStorage: {
+      isEncryptionAvailable: () => true,
+      encryptString: (s) => Buffer.from(s),
+      decryptString: (b) => b.toString(),
+    },
+    dialog: {
+      showSaveDialog: (_, options) =>
+        cancelExport
+          ? {}
+          : { filePath: path.join(profile, options.defaultPath) },
+      showMessageBox: (_, options) => ({
+        response:
+          options.message.startsWith("Approve and lock") && cancelApproval
+            ? 0
+            : 1,
+      }),
+      showOpenDialog: () => ({
+        filePaths: [path.join(profile, "Clockdesk-" + dateKey() + ".clock")],
+      }),
+    },
+  };
+  const auth = {
+    operator: "Office admin",
+    password: "synthetic-payroll-password",
+  };
+  const month = "2024-01",
+    id = "PAY01";
+  const call = async (op, data = {}) => {
+    const res = await handlers.get("clock")(
+      { sender: win.webContents, senderFrame: win.webContents.mainFrame },
+      { op, ...data },
+    );
+    if (res.error) throw Error(res.error);
+    return res.value;
+  };
+  try {
+    bundle("src/main/main.ts", { electron });
+    await Promise.resolve();
+    for (const op of [
+      "payrollApprove",
+      "payrollExcel",
+      "payrollSlip",
+      "payrollClearPayment",
+    ]) {
+      await assert.rejects(
+        call(op, { month, id, reason: "Synthetic correction" }),
+        /Sign in again/,
+      );
+    }
+    await call("setup", auth);
+    await call("employee", {
+      id,
+      name: "Test <Employee>",
+      department: "General",
+      shift: "Standard",
+      phone: "",
+      joined: "2024-01-31",
+    });
+    await call("correct", {
+      id,
+      day: "2024-01-31",
+      arrival: "09:00",
+      departure: "18:00",
+      reason: "Synthetic payroll",
+    });
+    await call("salaryPlan", {
+      plan: {
+        grade: "Test grade",
+        effective: month,
+        basis: "monthly",
+        rate: 4000000,
+        components: [
+          {
+            name: "Sample deduction",
+            kind: "deduction",
+            basis: "fixed",
+            rate: 100000,
+          },
+        ],
+      },
+    });
+    await call("salaryAssign", {
+      id,
+      effective: month,
+      grade: "Test grade",
+      rate: null,
+    });
+    cancelExport = true;
+    assert.equal(await call("payrollExcel", { month }), undefined);
+    cancelExport = false;
+    assert.equal(await call("payrollExcel", { month }), "saved");
+    assert.ok(
+      fs.existsSync(path.join(profile, "Payroll-" + month + "-Draft.xlsx")),
+    );
+    assert.equal(await call("payrollSlip", { month, id }), "saved");
+    assert.match(printedHtml, /Draft salary calculation/);
+    assert.match(printedHtml, /Test &lt;Employee&gt;/);
+    assert.doesNotMatch(printedHtml, /Test <Employee>/);
+    assert.equal(printerDestroyed, 1);
+    cancelApproval = true;
+    assert.equal(await call("payrollApprove", { month }), undefined);
+    assert.equal((await call("payrollReview", { month })).approval, undefined);
+    cancelApproval = false;
+    assert.equal(await call("payrollApprove", { month }), "approved");
+    const locked = await call("payrollReview", { month });
+    assert.equal(locked.employees[0].calculation.net, 3900000);
+    await assert.rejects(
+      call("salaryAssign", {
+        id,
+        effective: month,
+        grade: "Test grade",
+        rate: 100,
+      }),
+      /locked/,
+    );
+    await call("correct", {
+      id,
+      day: "2024-01-31",
+      arrival: "09:00",
+      departure: "12:00",
+      reason: "Later attendance correction",
+    });
+    assert.equal(
+      (await call("payrollReview", { month })).employees[0].calculation.net,
+      3900000,
+    );
+    const payment = {
+      id,
+      month,
+      paidDate: dateKey(),
+      method: "Bank transfer",
+      reference: "Synthetic reference",
+    };
+    assert.equal(await call("payrollRecordPayment", { payment }), "saved");
+    assert.equal(
+      (await call("payrollReview", { month })).employees[0].payment.reference,
+      "Synthetic reference",
+    );
+    await call("payrollExcel", { month });
+    const workbook = new (require("exceljs").Workbook)();
+    await workbook.xlsx.readFile(
+      path.join(profile, "Payroll-" + month + ".xlsx"),
+    );
+    const summary = workbook.getWorksheet("Payroll summary");
+    assert.equal(summary.getCell("B2").value, "Approved and locked");
+    assert.equal(summary.getCell("K5").value, 39000);
+    assert.equal(summary.getCell("L5").value, "Paid");
+    assert.equal(summary.getCell("K6").value, 39000);
+    assert.equal(
+      workbook.getWorksheet("Salary breakdown").getCell("H3").value,
+      1000,
+    );
+    await call("payrollSlip", { month, id });
+    assert.match(printedHtml, /Approved salary slip/);
+    assert.match(printedHtml, /Synthetic reference/);
+    assert.equal(printerDestroyed, 2);
+    assert.ok(
+      fs.statSync(path.join(profile, "Salary-" + id + "-" + month + ".pdf"))
+        .size > 10,
+    );
+    await call("backup");
+    await call("payrollClearPayment", {
+      month,
+      id,
+      reason: "Synthetic mistake",
+    });
+    assert.equal(
+      (await call("payrollReview", { month })).employees[0].payment,
+      undefined,
+    );
+    assert.equal(await call("restore"), "restored");
+    await assert.rejects(call("payrollReview", { month }), /Sign in again/);
+    await call("login", auth);
+    const restored = await call("payrollReview", { month });
+    assert.equal(restored.approval.approvedBy, "Office admin");
+    assert.equal(restored.employees[0].calculation.net, 3900000);
+    assert.equal(
+      restored.employees[0].payment.reference,
+      "Synthetic reference",
+    );
+    const backup = path.join(profile, "Clockdesk-" + dateKey() + ".clock");
+    const legacy = new (require("better-sqlite3"))(
+      Buffer.from(fs.readFileSync(backup, "utf8"), "base64"),
+    );
+    legacy.exec(
+      "DROP TABLE payroll_payments; DROP TABLE payroll_approvals; PRAGMA user_version=8;",
+    );
+    fs.writeFileSync(backup, legacy.serialize().toString("base64"));
+    legacy.close();
+    assert.equal(await call("restore"), "restored");
+    await call("login", auth);
+    const old = await call("payrollReview", { month });
+    assert.equal(old.approval, undefined);
+    assert.equal(old.employees[0].calculation.net, 3900000);
+    assert.equal(old.employees[0].payment, undefined);
+  } finally {
+    if (close) close();
+    fs.rmSync(profile, { recursive: true, force: true });
   }
 });
