@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FileText } from "lucide-react";
+import { Eye } from "lucide-react";
 import { PayrollPayment } from "./PayrollPayment";
 import { currency, toPaise } from "./SalaryPlanForm";
 import { Button, Card, Input, NativeSelect } from "./components/ui";
@@ -30,7 +30,7 @@ export function SalaryEmployee({
   month: string;
   busy: boolean;
   locked: boolean;
-  onSlip: () => Promise<boolean>;
+  onSlip: () => void;
   recordPayment: (value: PaymentInput) => Promise<boolean>;
   clearPayment: (reason: string) => Promise<boolean>;
   assign: (value: SalaryAssignment) => Promise<boolean>;
@@ -89,12 +89,8 @@ export function SalaryEmployee({
             </p>
           </div>
           {calc && (
-            <Button
-              variant="outline"
-              disabled={busy}
-              onClick={() => void onSlip()}
-            >
-              <FileText size={16} /> Download salary slip
+            <Button variant="outline" disabled={busy} onClick={onSlip}>
+              <Eye size={16} /> Preview salary slip
             </Button>
           )}
         </header>

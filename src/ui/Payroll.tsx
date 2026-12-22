@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Plus, Download, LockKeyhole, FileText, Layers } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Plus, Download, LockKeyhole, Eye, Layers } from "lucide-react";
 import { PageGuide, DetailPage, pageGuides } from "./components/PageLayout";
 import { dateKey } from "../shared/domain";
 import {
@@ -15,6 +15,8 @@ import {
 import { Button, Card, Input, NativeSelect } from "./components/ui";
 import { SalaryPlanForm, currency } from "./SalaryPlanForm";
 import { SalaryEmployee } from "./SalaryEmployee";
+import { makeSalarySlip } from "../shared/salarySlip";
+import { SalarySlipPreview } from "./SalarySlipPreview";
 
 export type PayrollAPI = {
   load: (month: string) => Promise<PayrollReview>;
@@ -44,6 +46,8 @@ export function Payroll({
 }) {
   const [month, setMonth] = useState(dateKey().slice(0, 7));
   const [employeeId, selectEmployee] = useState(initialEmployee);
+  const [previewId, setPreviewId] = useState("");
+  const previewScroll = useRef(0);
   const [showGrades, setShowGrades] = useState(false);
   const [query, setQuery] = useState("");
   const [edit, setEdit] = useState<string | null>(null);
@@ -160,6 +164,12 @@ export function Payroll({
     !incomplete &&
     !pending &&
     !negative;
+  function openPreview(id: string) {
+    previewScroll.current = window.scrollY;
+    setError("");
+    setFeedback("");
+    setPreviewId(id);
+  }
   const exportSlip = (id: string) =>
     save(() => api.slip(month, id), "Salary slip saved.", true, false);
   const monthPicker = (
@@ -209,6 +219,54 @@ export function Payroll({
       )}
     </>
   );
+  const slipEmployee = data?.employees.find((item) => item.id === previewId);
+  const previewPage = previewId ? (
+    <DetailPage
+      title="Salary slip preview"
+      context={slipEmployee ? slipEmployee.name + " · " + month : month}
+      guide={{
+        description: "Review the salary slip before saving a PDF.",
+        actions: [
+          "Verify the employee, month and payment status",
+          "Check attendance, earnings, deductions and net salary",
+          "Download the PDF when you are ready",
+        ],
+      }}
+      backLabel={employeeId ? "Back to salary details" : "Back to payroll"}
+      onBack={() => {
+        setPreviewId("");
+        setError("");
+        setFeedback("");
+        requestAnimationFrame(() => window.scrollTo(0, previewScroll.current));
+      }}
+      busy={busy}
+    >
+      {messages}
+      {data && slipEmployee?.calculation ? (
+        <SalarySlipPreview
+          slip={makeSalarySlip(month, data, slipEmployee)}
+          busy={busy}
+          onDownload={() => void exportSlip(previewId)}
+        />
+      ) : (
+        <Card>
+          <p>
+            {data
+              ? "No salary slip is available for this employee."
+              : "Loading salary slip…"}
+          </p>
+        </Card>
+      )}
+    </DetailPage>
+  ) : null;
+  function withPreview(content: ReactNode) {
+    return (
+      <>
+        <div hidden={!!previewId}>{content}</div>
+        {previewPage}
+      </>
+    );
+  }
   if (data && edit !== null && !approved)
     return (
       <SalaryPlanForm
@@ -312,7 +370,7 @@ export function Payroll({
       </DetailPage>
     );
   if (data && employee)
-    return (
+    return withPreview(
       <DetailPage
         key={employee.id}
         title="Employee salary details"
@@ -324,12 +382,12 @@ export function Payroll({
             ? [
                 "Review locked earnings and deductions",
                 "Record or correct the payment status",
-                "Download an approved salary slip",
+                "Preview and download an approved salary slip",
               ]
             : [
                 "Assign a salary grade or individual rate",
                 "Review attendance inputs and monthly adjustments",
-                "Download a provisional salary slip",
+                "Preview and download a provisional salary slip",
               ],
         }}
         backLabel="Back to payroll"
@@ -386,7 +444,7 @@ export function Payroll({
           month={month}
           busy={busy}
           locked={approved}
-          onSlip={() => exportSlip(employee.id)}
+          onSlip={() => openPreview(employee.id)}
           recordPayment={(value) =>
             save(() => api.recordPayment(value), "Payment recorded.")
           }
@@ -399,9 +457,9 @@ export function Payroll({
           assign={(value) => save(() => api.assign(value))}
           adjust={(value) => save(() => api.adjust(value))}
         />
-      </DetailPage>
+      </DetailPage>,
     );
-  return (
+  return withPreview(
     <div className="space-y-5">
       <PageGuide guide={pageGuides.Payroll} />
       <Card className="space-y-3">
@@ -682,12 +740,12 @@ export function Payroll({
                             <Button
                               variant="outline"
                               disabled={busy}
-                              onClick={() => void exportSlip(item.id)}
+                              onClick={() => openPreview(item.id)}
                               aria-label={
-                                "Download salary slip for " + item.name
+                                "Preview salary slip for " + item.name
                               }
                             >
-                              <FileText size={15} /> PDF
+                              <Eye size={15} /> Preview
                             </Button>
                           )}
                         </td>
@@ -699,6 +757,6 @@ export function Payroll({
           </Card>
         </>
       )}
-    </div>
+    </div>,
   );
 }

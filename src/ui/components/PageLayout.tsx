@@ -71,7 +71,7 @@ export const pageGuides: Record<string, Guide> = {
     actions: [
       "Configure salary grades and individual adjustments",
       "Review and approve a completed month",
-      "Export Excel, salary slips and record payments",
+      "Preview salary slips, export PDFs and Excel, record payments",
     ],
   },
   History: {

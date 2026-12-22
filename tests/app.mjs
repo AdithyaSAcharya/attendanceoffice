@@ -1979,8 +1979,26 @@ test("Approved payroll Excel, salary slips, payment status and backups work thro
     assert.ok(
       fs.existsSync(path.join(profile, "Payroll-" + month + "-Draft.xlsx")),
     );
+    const { makeSalarySlip } = bundle("src/shared/salarySlip.ts");
+    const draftReview = await call("payrollReview", { month });
+    const draftSlip = makeSalarySlip(
+      month,
+      draftReview,
+      draftReview.employees[0],
+    );
+    assert.equal(draftSlip.status, "Draft salary calculation");
+    assert.equal(draftSlip.totals.at(-1)[1], "₹39,000.00");
+    assert.ok(draftSlip.draftNotice);
+    assert.equal(
+      draftSlip.metadata.find(([label]) => label === "Employee")[1],
+      "Test <Employee>",
+    );
     assert.equal(await call("payrollSlip", { month, id }), "saved");
     assert.match(printedHtml, /Draft salary calculation/);
+    for (const line of draftSlip.lines)
+      assert.ok(printedHtml.includes(line.amount));
+    for (const [, value] of draftSlip.totals)
+      assert.ok(printedHtml.includes(value));
     assert.match(printedHtml, /Test &lt;Employee&gt;/);
     assert.doesNotMatch(printedHtml, /Test <Employee>/);
     assert.equal(printerDestroyed, 1);
@@ -2037,7 +2055,26 @@ test("Approved payroll Excel, salary slips, payment status and backups work thro
       workbook.getWorksheet("Salary breakdown").getCell("H3").value,
       1000,
     );
+    const paidReview = await call("payrollReview", { month });
+    const approvedSlip = makeSalarySlip(
+      month,
+      paidReview,
+      paidReview.employees[0],
+    );
+    assert.equal(approvedSlip.status, "Approved salary slip");
+    assert.equal(approvedSlip.draftNotice, undefined);
+    assert.equal(
+      approvedSlip.metadata.find(([label]) => label === "Payment status")[1],
+      "Paid",
+    );
+    assert.equal(
+      approvedSlip.metadata.find(([label]) => label === "Payment reference")[1],
+      "Synthetic reference",
+    );
+    assert.deepEqual(approvedSlip.totals, draftSlip.totals);
     await call("payrollSlip", { month, id });
+    for (const [, value] of approvedSlip.totals)
+      assert.ok(printedHtml.includes(value));
     assert.match(printedHtml, /Approved salary slip/);
     assert.match(printedHtml, /Synthetic reference/);
     assert.equal(printerDestroyed, 2);

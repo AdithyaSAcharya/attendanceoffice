@@ -1,0 +1,125 @@
+.slip-toolbar {
+  max-width: 820px;
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+/* The document uses the PDF's white paper and print palette in both themes. */
+.slip-paper {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 820px;
+  margin-inline: auto;
+  background: #fff;
+  color: #152b2d;
+  border: 1px solid #dbe4e4;
+  border-radius: 4px;
+  padding: clamp(18px, 4vw, 48px);
+  font:
+    13px Arial,
+    sans-serif;
+  letter-spacing: normal;
+}
+.slip-paper .slip-header {
+  padding: 15px;
+  background: #103435;
+  color: #fff;
+  border-radius: 8px;
+}
+.slip-paper .slip-header h3 {
+  font-size: 25px;
+  font-weight: 700;
+  line-height: 1.15;
+  margin: 6px 0;
+}
+.slip-paper .slip-header p {
+  color: #fff;
+  margin: 4px 0;
+}
+.slip-paper h4 {
+  font-size: 15px;
+  font-weight: 700;
+  margin: 20px 0 9px;
+}
+.slip-paper .slip-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 20px;
+  padding: 12px 0;
+}
+.slip-paper .slip-field {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  border-bottom: 1px solid #dbe4e4;
+  padding: 6px 0;
+}
+.slip-paper dt {
+  color: #4d6263;
+  font-size: 11px;
+}
+.slip-paper dd {
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.slip-paper table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.slip-paper th,
+.slip-paper td {
+  text-align: left;
+  border-bottom: 1px solid #dbe4e4;
+  padding: 9px 7px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  color: #152b2d;
+}
+.slip-paper th {
+  background: #eaf3f2;
+  font-size: 11px;
+}
+.slip-paper tbody tr:hover {
+  background: transparent;
+}
+.slip-paper .slip-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.slip-paper .slip-totals {
+  margin-top: 17px;
+  padding: 12px;
+  border: 1px solid #c8dfdb;
+  border-radius: 5px;
+}
+.slip-paper .slip-net dd {
+  color: #0b6b60;
+  font-size: 18px;
+}
+.slip-paper .slip-draft {
+  margin-top: 15px;
+  padding: 9px;
+  background: #fff0d6;
+  color: #152b2d;
+  font-size: 12px;
+}
+.slip-paper .slip-foot {
+  margin-top: 20px;
+  color: #53696b;
+  font-size: 10px;
+}

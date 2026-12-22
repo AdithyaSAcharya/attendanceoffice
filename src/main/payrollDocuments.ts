@@ -5,12 +5,9 @@ import {
   type PayrollEmployee,
   type PayrollReview,
 } from "../shared/payroll";
+import { makeSalarySlip } from "../shared/salarySlip";
 
 const money = (paise: number) => paise / 100;
-const rupees = (paise: number) =>
-  new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(
-    money(paise),
-  );
 
 export function payrollWorkbook(month: string, report: PayrollReview) {
   const workbook = new Excel.Workbook();
@@ -165,41 +162,7 @@ export function salarySlipHtml(
   report: PayrollReview,
   employee: PayrollEmployee,
 ) {
-  const c = employee.calculation;
-  if (!c) throw Error("Assign a salary grade before generating a salary slip");
-  const status = report.approval
-    ? "Approved salary slip"
-    : "Draft salary calculation";
-  const facts = employee.facts;
-  const metadata = [
-    ["Employee", employee.name],
-    ["Employee ID", employee.id],
-    ["Department", employee.department || "—"],
-    ["Salary grade", employee.assignment?.grade || "—"],
-    ["Payroll month", month],
-    ["Payment status", paymentStatus(employee, !!report.approval)],
-    ["Approved by", report.approval?.approvedBy || "Pending approval"],
-    [
-      "Approved at",
-      report.approval?.approvedAt
-        ? new Date(report.approval.approvedAt).toLocaleString("en-IN")
-        : "—",
-    ],
-    ...(employee.payment
-      ? [
-          ["Payment date", employee.payment.paidDate],
-          ["Payment method", employee.payment.method],
-          ["Payment reference", employee.payment.reference || "—"],
-        ]
-      : []),
-  ];
-  const stats = [
-    ["Scheduled working days", facts.workingDays],
-    ["Payable working days", facts.payableDays],
-    ["Paid leave days", facts.paidLeaveDays],
-    ["Unpaid leave days", facts.unpaidLeaveDays],
-    ["Overtime hours", (facts.overtimeMinutes / 60).toFixed(2)],
-  ];
+  const slip = makeSalarySlip(month, report, employee);
   const fields = (values: (string | number)[][]) =>
     values
       .map(
@@ -207,19 +170,19 @@ export function salarySlipHtml(
           `<div class="field"><span>${escape(label)}</span><strong>${escape(value)}</strong></div>`,
       )
       .join("");
-  const lines = c.lines
+  const lines = slip.lines
     .map(
       (line) =>
-        `<tr><td>${escape(line.name)}</td><td>${escape(line.kind === "earning" ? "Earning" : "Deduction")}</td><td>${escape(line.basis)}</td><td class="number">${escape(line.kind === "deduction" ? "−" : "")}${escape(rupees(line.amount))}</td></tr>`,
+        `<tr><td>${escape(line.name)}</td><td>${escape(line.type)}</td><td>${escape(line.basis)}</td><td class="number">${escape(line.amount)}</td></tr>`,
     )
     .join("");
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>Clockdesk salary slip</title><style>
   @page{size:A4;margin:15mm}*{box-sizing:border-box}html,body{background:#fff}body{font:13px Arial,sans-serif;color:#152b2d;margin:0}h1{font-size:25px;margin:0 0 6px}h2{font-size:15px;margin:20px 0 9px}.header{padding:15px;background:#103435;color:white;border-radius:8px}.header p{margin:4px 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 20px;padding:12px 0}.field{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid #dbe4e4;padding:6px 0}.field span{color:#4d6263;font-size:11px}.field strong{text-align:right;overflow-wrap:anywhere;font-weight:600}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{text-align:left;border-bottom:1px solid #dbe4e4;padding:9px 7px;overflow-wrap:anywhere}th{background:#eaf3f2;font-size:11px}tr{break-inside:avoid}thead{display:table-header-group}.number{text-align:right}.totals{margin-top:17px;padding:12px;border:1px solid #c8dfdb;border-radius:5px;break-inside:avoid}.net{font-size:18px;color:#0b6b60}.draft{margin-top:15px;padding:9px;background:#fff0d6;font-size:12px}.foot{margin-top:20px;color:#53696b;font-size:10px}</style></head><body>
-  <div class="header"><div>Clockdesk · Payroll</div><h1>${escape(status)}</h1><p>${escape(month)} · ${escape(employee.name)}</p></div>
-  <h2>Employee and payment details</h2><div class="grid">${fields(metadata)}</div>
-  <h2>Attendance summary</h2><div class="grid">${fields(stats)}</div>
+  <div class="header"><div>Clockdesk · Payroll</div><h1>${escape(slip.status)}</h1><p>${escape(slip.subtitle)}</p></div>
+  <h2>Employee and payment details</h2><div class="grid">${fields(slip.metadata)}</div>
+  <h2>Attendance summary</h2><div class="grid">${fields(slip.attendance)}</div>
   <h2>Earnings and deductions</h2><table><thead><tr><th>Item</th><th>Type</th><th>Calculation</th><th class="number">Amount</th></tr></thead><tbody>${lines}</tbody></table>
-  <div class="totals"><div class="field"><span>Gross earnings</span><strong>${escape(rupees(c.gross))}</strong></div><div class="field"><span>Total deductions</span><strong>${escape(rupees(c.deductions))}</strong></div><div class="field net"><span>Net salary</span><strong>${escape(rupees(c.net))}</strong></div></div>
-  ${report.approval ? "" : '<div class="draft">Draft calculation. Payroll has not been approved and amounts may change.</div>'}
-  <p class="foot">Generated from Clockdesk local payroll records.</p></body></html>`;
+  <div class="totals">${slip.totals.map(([label, value], index) => `<div class="field${index === slip.totals.length - 1 ? " net" : ""}"><span>${escape(label)}</span><strong>${escape(value)}</strong></div>`).join("")}</div>
+  ${slip.draftNotice ? `<div class="draft">${escape(slip.draftNotice)}</div>` : ""}
+  <p class="foot">${escape(slip.footer)}</p></body></html>`;
 }

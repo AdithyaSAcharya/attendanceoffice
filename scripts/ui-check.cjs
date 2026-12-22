@@ -345,6 +345,42 @@ async function call(op, x = {}) {
       .getByText("Deductions exceed gross earnings.", { exact: false })
       .waitFor({ state: "hidden" });
     await snap("Payroll");
+    await t.getByLabel("Extra earning (₹)").fill("999");
+    await click("Preview salary slip");
+    const slipPreview = t.getByRole("region", { name: "Salary slip preview" });
+    const document = slipPreview.getByRole("article", {
+      name: "Salary slip document",
+    });
+    await document
+      .getByRole("heading", { name: "Draft salary calculation" })
+      .waitFor();
+    await document.getByText("₹42,500.00", { exact: true }).waitFor();
+    await document
+      .getByText(
+        "Draft calculation. Payroll has not been approved and amounts may change.",
+      )
+      .waitFor();
+    if (
+      fs.existsSync(
+        path.join(dir, "Salary-T101-" + day.slice(0, 7) + "-Draft.pdf"),
+      )
+    )
+      throw Error("Opening the draft slip preview must not create a PDF");
+    await snap("Salary-slip-draft-preview");
+    await click("Back to salary details");
+    await t.getByRole("heading", { name: "Employee salary details" }).waitFor();
+    if ((await t.getByLabel("Extra earning (₹)").inputValue()) !== "999")
+      throw Error("Preview must retain unsaved form input when returning");
+    await t.getByLabel("Extra earning (₹)").fill("1000");
+    await click("Back to payroll");
+    await t
+      .getByRole("button", { name: "Preview salary slip for Asha Rao" })
+      .click();
+    await document.getByText("₹42,500.00", { exact: true }).waitFor();
+    await click("Back to payroll");
+    await t
+      .getByRole("heading", { name: "Monthly payroll", exact: true })
+      .waitFor();
     await click("Employees");
     await click("View details for Asha Rao (T101)");
     await click("Leave history");
@@ -569,13 +605,26 @@ async function call(op, x = {}) {
       .fill("Synthetic payment");
     await click("Record as paid");
     await t.getByText("Paid · ₹35,000.00", { exact: true }).waitFor();
-    await click("Download salary slip");
+    await click("Preview salary slip");
+    await document
+      .getByRole("heading", { name: "Approved salary slip" })
+      .waitFor();
+    await document.getByText("Synthetic payment", { exact: true }).waitFor();
+    await document.getByText("₹35,000.00", { exact: true }).first().waitFor();
+    if (
+      fs.existsSync(path.join(dir, "Salary-PAY-DEMO-" + approvalMonth + ".pdf"))
+    )
+      throw Error("Opening the approved slip preview must not create a PDF");
+    await snap("Salary-slip-approved-preview");
+    await click("Download PDF");
+    await slipPreview.getByText("Salary slip saved.").waitFor();
     if (
       !fs.existsSync(
         path.join(dir, "Salary-PAY-DEMO-" + approvalMonth + ".pdf"),
       )
     )
       throw Error("Salary PDF missing");
+    await click("Back to salary details");
     await click("Mark unpaid");
     await t
       .getByLabel("Reason for marking unpaid")
