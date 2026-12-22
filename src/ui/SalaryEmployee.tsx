@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Eye } from "lucide-react";
+import { DailySalaryBreakdown } from "./DailySalaryBreakdown";
 import { PayrollPayment } from "./PayrollPayment";
 import { currency, toPaise } from "./SalaryPlanForm";
 import { Button, Card, Input, NativeSelect } from "./components/ui";
@@ -214,6 +215,7 @@ export function SalaryEmployee({
               )}
             </Card>
           )}
+          <DailySalaryBreakdown employee={employee} locked={locked} />
           <Card className="space-y-3">
             <h2>Attendance inputs</h2>
             <dl className="grid grid-cols-2 md:grid-cols-4 gap-4">

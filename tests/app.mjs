@@ -1708,6 +1708,200 @@ test("Unpunched scheduled shifts count as absences when they end", (t) => {
   }
 });
 
+test("Daily pay allocates every configured rule and reconciles to monthly totals", () => {
+  const s = open(":memory:");
+  try {
+    const {
+      calculatePay,
+      calculateDailyPay,
+      breakdownMatches,
+      allocationTotals,
+      componentBases,
+      payBases,
+    } = bundle("src/shared/payroll.ts");
+    const month = "2024-02";
+    s.run(
+      "INSERT INTO employees VALUES('DAILY','Synthetic Daily','','General','Standard',1,'2024-02-10')",
+    );
+    s.snapshot(true);
+    s.run("INSERT INTO rules VALUES('2024-02-01',240,480,5)");
+    s.run("INSERT INTO break_rules VALUES('2024-02-01',0,60)");
+    s.run("INSERT INTO holidays VALUES('2024-02-14','Synthetic holiday')");
+    s.run("INSERT INTO allowances VALUES('DAILY','2024',18)");
+    s.record("DAILY", "2024-02-10", "09:12", "18:30", "Simulation");
+    s.manage(
+      {
+        op: "lunch",
+        id: "DAILY",
+        day: "2024-02-10",
+        started: "2024-02-10T12:00:00",
+        finished: "2024-02-10T13:05:00",
+        reason: "Training",
+      },
+      "Admin",
+      "test",
+    );
+    s.record("DAILY", "2024-02-14", "09:00", "12:00", "Simulation");
+    s.record("DAILY", "2024-02-15", "09:00", "13:20", "Simulation");
+    s.record("DAILY", "2024-02-16", "09:00", "12:00", "Simulation");
+    for (const [day, kind] of [
+      ["2024-02-12", "Annual"],
+      ["2024-02-13", "Unpaid"],
+    ])
+      s.manage(
+        { op: "leave", id: "DAILY", day, until: day, kind, reason: "Training" },
+        "Admin",
+        "test",
+      );
+    s.run(
+      "INSERT INTO assignments SELECT id,'2024-02-21',0,name,department,start,end,off FROM assignments WHERE id='DAILY'",
+    );
+    s.run("UPDATE employees SET active=0 WHERE id='DAILY'");
+    const { facts, days } = s.payrollAttendance(month).get("DAILY");
+    const assignment = {
+      id: "DAILY",
+      grade: "Sample",
+      effective: month,
+      rate: null,
+    };
+    const adjustment = {
+      id: "DAILY",
+      month,
+      earning: 251,
+      deduction: 93,
+      reason: "Bonus adjustment",
+    };
+    const components = Object.keys(componentBases).map((basis, index) => ({
+      name: basis,
+      kind: index % 2 ? "deduction" : "earning",
+      basis,
+      rate: basis === "percent" ? 375 : 137 + index,
+    }));
+    for (const basis of Object.keys(payBases)) {
+      const plan = {
+        grade: "Sample",
+        effective: month,
+        basis,
+        rate: 100003,
+        components,
+      };
+      const result = calculatePay(plan, assignment, facts, adjustment);
+      const daily = calculateDailyPay(plan, facts, days, result);
+      assert(breakdownMatches(result, daily), basis);
+      assert.equal(daily.days.length, 11);
+      assert.equal(
+        daily.days.find((row) => row.date === "2024-02-12").status,
+        "Annual leave",
+      );
+      assert.equal(
+        daily.days.find((row) => row.date === "2024-02-14").status,
+        "Holiday work",
+      );
+      for (const line of result.lines.slice(1)) {
+        const allocated = [...daily.days, daily.monthly]
+          .flatMap((row) => row.items)
+          .filter((item) => item.name === line.name && item.kind === line.kind)
+          .reduce((sum, item) => sum + item.amount, 0);
+        assert.equal(allocated, line.amount, basis + " " + line.name);
+      }
+      assert.equal(
+        [...daily.days, daily.monthly].reduce(
+          (sum, row) => sum + allocationTotals(row).net,
+          0,
+        ),
+        result.net,
+      );
+      assert.equal(
+        daily.monthly.items.some(
+          (item) => item.name === "Bonus adjustment" && item.kind === "earning",
+        ),
+        true,
+      );
+      if (basis === "monthly") {
+        assert(daily.monthly.base > 0);
+        assert.equal(daily.days[0].base, Math.round(plan.rate / 29));
+      } else {
+        assert.equal(daily.monthly.base, 0);
+      }
+      if (basis === "daily") {
+        assert.equal(
+          daily.days.find((row) => row.date === "2024-02-12").base,
+          plan.rate,
+        );
+        assert.equal(
+          daily.days.find((row) => row.date === "2024-02-13").base,
+          0,
+        );
+        assert.equal(
+          daily.days.find((row) => row.date === "2024-02-15").base,
+          Math.round(plan.rate / 2),
+        );
+      }
+      assert(daily.days[0].items.some((item) => item.name === "lateHours"));
+      assert(daily.days[0].items.some((item) => item.name === "overtimeHours"));
+    }
+  } finally {
+    s.db.close();
+  }
+});
+
+test("Approved daily allocation is frozen and legacy approvals can be reconstructed only when facts match", () => {
+  const s = open(":memory:");
+  try {
+    const { payrollStore } = bundle("src/main/payroll.ts");
+    const payroll = payrollStore(s);
+    const month = "2024-02";
+    s.run(
+      "INSERT INTO employees VALUES('P','Synthetic Person','','General','Standard',1,'2024-02-28')",
+    );
+    s.snapshot(true);
+    payroll.savePlan({
+      grade: "Daily",
+      effective: month,
+      basis: "daily",
+      rate: 100000,
+      components: [
+        { name: "Late", kind: "deduction", basis: "lateDays", rate: 10000 },
+      ],
+    });
+    payroll.assign({ id: "P", grade: "Daily", effective: month, rate: null });
+    s.record("P", "2024-02-28", "09:12", "18:30", "Simulation");
+    s.record("P", "2024-02-29", "09:00", "18:00", "Simulation");
+    const fresh = payroll.approve(month, "Admin");
+    const saved = fresh.employees[0].dailyBreakdown;
+    assert.equal(saved.days[0].base, 100000);
+    assert.deepEqual(saved.days[0].items, [
+      { name: "Late", kind: "deduction", amount: 10000 },
+    ]);
+    const snapshot = JSON.parse(
+      s.all("SELECT snapshot FROM payroll_approvals WHERE month=?", month)[0]
+        .snapshot,
+    );
+    delete snapshot.employees[0].dailyBreakdown;
+    s.run(
+      "UPDATE payroll_approvals SET snapshot=? WHERE month=?",
+      JSON.stringify(snapshot),
+      month,
+    );
+    let legacy = payroll.review(month).employees[0];
+    assert.equal(legacy.dailyBreakdownReconstructed, true);
+    assert.deepEqual(legacy.dailyBreakdown, saved);
+    s.record("P", "2024-02-28", "09:00", "12:00", "Manual");
+    legacy = payroll.review(month).employees[0];
+    assert.equal(legacy.dailyBreakdown, undefined);
+    assert.deepEqual(legacy.calculation, fresh.employees[0].calculation);
+    snapshot.employees[0].dailyBreakdown = saved;
+    s.run(
+      "UPDATE payroll_approvals SET snapshot=? WHERE month=?",
+      JSON.stringify(snapshot),
+      month,
+    );
+    assert.deepEqual(payroll.review(month).employees[0].dailyBreakdown, saved);
+  } finally {
+    s.db.close();
+  }
+});
+
 test("Final payroll approval rejects incomplete runs and freezes historical salary values", () => {
   const s = open(":memory:");
   try {

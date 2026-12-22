@@ -63,14 +63,14 @@ else
       get,
       roster,
       report,
-      payrollFacts,
+      payrollAttendance,
     } = open(
       join(
         app.getPath("userData"),
         demo ? "training.sqlite" : "attendance.sqlite",
       ),
     );
-    const payroll = payrollStore({ all, run, roster, payrollFacts });
+    const payroll = payrollStore({ all, run, roster, payrollAttendance });
     const scanner: FingerprintProvider = demo
       ? new Synthetic()
       : new Windows(join(process.resourcesPath, "scanner", "reader.exe"));

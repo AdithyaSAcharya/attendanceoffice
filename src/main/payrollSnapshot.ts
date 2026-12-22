@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   salaryPlanSchema,
+  breakdownMatches,
   monthSchema,
   type PayrollReview,
 } from "../shared/payroll";
@@ -58,6 +59,25 @@ const calculation = z
           .reduce((sum, line) => sum + line.amount, 0) &&
       value.net === value.gross - value.deductions,
   );
+const allocation = z.object({
+  base: money,
+  items: z.array(
+    z.object({
+      name: z.string(),
+      kind: z.enum(["earning", "deduction"]),
+      amount: money,
+    }),
+  ),
+});
+const dailyBreakdown = z.object({
+  days: z
+    .array(allocation.extend({ date: z.iso.date(), status: z.string() }))
+    .max(31)
+    .refine((rows) =>
+      rows.every((row, index) => !index || rows[index - 1].date < row.date),
+    ),
+  monthly: allocation,
+});
 const employee = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -71,6 +91,7 @@ const employee = z.object({
   }),
   facts,
   calculation,
+  dailyBreakdown: dailyBreakdown.optional(),
   adjustment: z
     .object({
       id: z.string(),
@@ -93,7 +114,9 @@ const snapshot = z
       value.employees.every(
         (item) =>
           item.id === item.assignment.id &&
-          value.plans.some((plan) => plan.grade === item.assignment.grade),
+          value.plans.some((plan) => plan.grade === item.assignment.grade) &&
+          (!item.dailyBreakdown ||
+            breakdownMatches(item.calculation, item.dailyBreakdown)),
       ),
   );
 

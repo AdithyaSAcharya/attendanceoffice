@@ -1,5 +1,7 @@
 import {
   calculatePay,
+  calculateDailyPay,
+  type PayrollFacts,
   hasPayrollActivity,
   paymentInputSchema,
   type PaymentInput,
@@ -8,6 +10,7 @@ import {
   salaryPlanSchema,
   type Adjustment,
   type PayrollReview,
+  type PayrollEmployee,
   type SalaryAssignment,
   type SalaryPlan,
 } from "../shared/payroll";
@@ -17,7 +20,7 @@ import { parsePayrollSnapshot } from "./payrollSnapshot";
 
 type Store = ReturnType<typeof open>;
 export function payrollStore(
-  store: Pick<Store, "all" | "run" | "roster" | "payrollFacts">,
+  store: Pick<Store, "all" | "run" | "roster" | "payrollAttendance">,
 ) {
   function planAt(grade: string, month: string): SalaryPlan | undefined {
     const row = store.all(
@@ -126,32 +129,88 @@ export function payrollStore(
         .all("SELECT * FROM salary_adjustments WHERE month=?", month)
         .map((item) => [item.id, item]),
     );
-    const facts = store.payrollFacts(month);
+    const attendance = store.payrollAttendance(month);
     const employees = store.roster().map((employee) => {
       const assignment = assignments.get(employee.id);
       const plan = assignment && byGrade.get(assignment.grade);
       const adjustment = adjustments.get(employee.id);
-      const attendance = facts.get(employee.id)!;
+      const { facts, days } = attendance.get(employee.id)!;
+      const calculation =
+        plan && assignment
+          ? calculatePay(plan, assignment, facts, adjustment)
+          : undefined;
       return {
         id: employee.id,
         name: employee.name,
         department: employee.department ?? "",
         active: employee.active,
         assignment,
-        facts: attendance,
+        facts,
         adjustment,
-        calculation:
-          plan && assignment
-            ? calculatePay(plan, assignment, attendance, adjustment)
+        calculation,
+        dailyBreakdown:
+          plan && calculation
+            ? calculateDailyPay(plan, facts, days, calculation)
             : undefined,
       };
     });
     return { plans, employees };
   }
+  // Older approvals captured monthly quantities but no dated allocation.
+  // Reconstruct only if current attendance facts and the frozen calculation agree.
+  function reconstructDaily(
+    employee: PayrollEmployee,
+    plans: SalaryPlan[],
+    attendance: ReturnType<Store["payrollAttendance"]>,
+  ) {
+    const current = attendance.get(employee.id);
+    const plan = plans.find(
+      (item) => item.grade === employee.assignment?.grade,
+    );
+    if (!current || !plan || !employee.assignment || !employee.calculation)
+      return {};
+    const keys = Object.keys(employee.facts) as (keyof PayrollFacts)[];
+    if (keys.some((key) => current.facts[key] !== employee.facts[key]))
+      return {};
+    const calculated = calculatePay(
+      plan,
+      employee.assignment,
+      current.facts,
+      employee.adjustment,
+    );
+    const frozen = employee.calculation;
+    if (
+      calculated.gross !== frozen.gross ||
+      calculated.deductions !== frozen.deductions ||
+      calculated.net !== frozen.net ||
+      calculated.lines.length !== frozen.lines.length ||
+      calculated.lines.some((line, index) => {
+        const saved = frozen.lines[index];
+        return (Object.keys(line) as (keyof typeof line)[]).some(
+          (key) => line[key] !== saved[key],
+        );
+      })
+    )
+      return {};
+    return {
+      dailyBreakdown: calculateDailyPay(
+        plan,
+        current.facts,
+        current.days,
+        calculated,
+      ),
+      dailyBreakdownReconstructed: true,
+    };
+  }
   function review(month: string): PayrollReview {
     const approved = approvalAt(month);
     if (!approved) return draft(month);
     const frozen = parsePayrollSnapshot(JSON.parse(approved.snapshot));
+    const legacyAttendance = frozen.employees.some(
+      (employee) => !employee.dailyBreakdown,
+    )
+      ? store.payrollAttendance(month)
+      : undefined;
     const payments = new Map<string, PayrollPayment>(
       store
         .all("SELECT * FROM payroll_payments WHERE month=?", month)
@@ -166,6 +225,9 @@ export function payrollStore(
       },
       employees: frozen.employees.map((employee) => ({
         ...employee,
+        ...(!employee.dailyBreakdown && legacyAttendance
+          ? reconstructDaily(employee, frozen.plans, legacyAttendance)
+          : {}),
         payment: payments.get(employee.id),
       })),
     };

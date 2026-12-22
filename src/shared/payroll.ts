@@ -121,33 +121,19 @@ export function unpaidWorkingDays(facts: PayrollFacts) {
   );
 }
 
-export function calculatePay(
-  plan: SalaryPlan,
-  assignment: SalaryAssignment,
-  facts: PayrollFacts,
-  adjustment?: Adjustment,
-): PayCalculation {
-  const rate = assignment.rate ?? plan.rate;
+function baseQuantities(facts: PayrollFacts, calendar = facts) {
   const quantities: Record<SalaryPlan["basis"], Ratio> = {
     monthly: [facts.activeDays ? 1 : 0, 1],
-    employment: [facts.activeDays, facts.calendarDays],
-    working: [facts.payableDays * 2, facts.workingDays * 2],
-    calendar: [facts.payableCalendarDays * 2, facts.calendarDays * 2],
+    employment: [facts.activeDays, calendar.calendarDays],
+    working: [facts.payableDays * 2, calendar.workingDays * 2],
+    calendar: [facts.payableCalendarDays * 2, calendar.calendarDays * 2],
     daily: [facts.payableDays * 2, 2],
     hourly: [facts.workedMinutes, 60],
   };
-  const quantity = quantities[plan.basis];
-  const base = roundedAmount(rate, quantity);
-  const lines: PayLine[] = [
-    {
-      name: "Base salary",
-      kind: "earning",
-      quantity: ratioValue(quantity),
-      rate,
-      basis: payBases[plan.basis],
-      amount: base,
-    },
-  ];
+  return quantities;
+}
+
+function componentQuantities(facts: PayrollFacts, base: number) {
   const units: Record<Component["basis"], Ratio> = {
     fixed: [facts.activeDays ? 1 : 0, 1],
     percent: [base, 10_000],
@@ -165,6 +151,29 @@ export function calculatePay(
     paidLeaveDays: [facts.paidLeaveDays, 1],
     payableDays: [facts.payableDays * 2, 2],
   };
+  return units;
+}
+
+export function calculatePay(
+  plan: SalaryPlan,
+  assignment: SalaryAssignment,
+  facts: PayrollFacts,
+  adjustment?: Adjustment,
+): PayCalculation {
+  const rate = assignment.rate ?? plan.rate;
+  const quantity = baseQuantities(facts)[plan.basis];
+  const base = roundedAmount(rate, quantity);
+  const lines: PayLine[] = [
+    {
+      name: "Base salary",
+      kind: "earning",
+      quantity: ratioValue(quantity),
+      rate,
+      basis: payBases[plan.basis],
+      amount: base,
+    },
+  ];
+  const units = componentQuantities(facts, base);
   for (const component of plan.components) {
     const unitsUsed = units[component.basis];
     lines.push({
@@ -198,6 +207,144 @@ export function calculatePay(
     .reduce((sum, item) => sum + item.amount, 0);
   return { lines, gross, deductions, net: gross - deductions };
 }
+export type PayrollDayFacts = {
+  date: string;
+  status: string;
+  facts: PayrollFacts;
+};
+
+export type DailyPayItem = Pick<PayLine, "name" | "kind" | "amount">;
+
+export type PayAllocation = {
+  base: number;
+  items: DailyPayItem[];
+};
+
+export type DailyPayBreakdown = {
+  days: (PayAllocation & { date: string; status: string })[];
+  monthly: PayAllocation;
+};
+
+export function allocationTotals(allocation: PayAllocation) {
+  const additions = allocation.items
+    .filter((item) => item.kind === "earning")
+    .reduce((sum, item) => sum + item.amount, 0);
+  const deductions = allocation.items
+    .filter((item) => item.kind === "deduction")
+    .reduce((sum, item) => sum + item.amount, 0);
+  return {
+    additions,
+    deductions,
+    net: allocation.base + additions - deductions,
+  };
+}
+
+export function breakdownMatches(
+  calculation: PayCalculation,
+  breakdown: DailyPayBreakdown,
+) {
+  const totals = [...breakdown.days, breakdown.monthly].reduce(
+    (sum, row) => {
+      const { additions, deductions } = allocationTotals(row);
+      return {
+        gross: sum.gross + row.base + additions,
+        deductions: sum.deductions + deductions,
+      };
+    },
+    { gross: 0, deductions: 0 },
+  );
+  return (
+    totals.gross === calculation.gross &&
+    totals.deductions === calculation.deductions
+  );
+}
+
+// Allocate rounded cumulative amounts so paise rounding reconciles exactly with the
+// monthly calculation instead of independently rounding each date.
+function distribute(rate: number, quantities: Ratio[]) {
+  let cumulative = 0;
+  let rounded = 0;
+  return quantities.map(([numerator, denominator]) => {
+    cumulative += numerator;
+    const next = roundedAmount(rate, [cumulative, denominator]);
+    const amount = next - rounded;
+    rounded = next;
+    return amount;
+  });
+}
+
+export function calculateDailyPay(
+  plan: SalaryPlan,
+  facts: PayrollFacts,
+  calendar: PayrollDayFacts[],
+  calculation: PayCalculation,
+): DailyPayBreakdown {
+  const baseLine = calculation.lines[0];
+  const baseAmounts = distribute(
+    baseLine.rate,
+    calendar.map(({ facts: day }) =>
+      plan.basis === "monthly"
+        ? [day.activeDays, facts.calendarDays]
+        : baseQuantities(day, facts)[plan.basis],
+    ),
+  );
+  const days = calendar.map(({ date, status }, index) => ({
+    date,
+    status,
+    base: baseAmounts[index],
+    items: [] as DailyPayItem[],
+  }));
+  const monthly: PayAllocation = {
+    base:
+      baseLine.amount - baseAmounts.reduce((sum, amount) => sum + amount, 0),
+    items: [],
+  };
+  if (monthly.base < 0 || (plan.basis !== "monthly" && monthly.base !== 0))
+    throw Error("Daily base salary does not reconcile");
+
+  for (const [index, line] of calculation.lines.slice(1).entries()) {
+    const component = plan.components[index];
+    const amounts =
+      !component || component.basis === "fixed"
+        ? []
+        : distribute(
+            line.rate,
+            calendar.map(
+              ({ facts: day }, dayIndex) =>
+                componentQuantities(day, baseAmounts[dayIndex])[
+                  component.basis
+                ],
+            ),
+          );
+    let unallocated = line.amount;
+    for (const [dayIndex, amount] of amounts.entries()) {
+      if (!amount) continue;
+      days[dayIndex].items.push({ name: line.name, kind: line.kind, amount });
+      unallocated -= amount;
+    }
+    // A fixed monthly rule or undated adjustment stays at month level. A
+    // percentage may also apply to the unallocated portion of a fixed base.
+    if (
+      unallocated < 0 ||
+      (component &&
+        component.basis !== "fixed" &&
+        component.basis !== "percent" &&
+        unallocated !== 0)
+    )
+      throw Error("Daily salary rule does not reconcile");
+    if (unallocated)
+      monthly.items.push({
+        name: line.name,
+        kind: line.kind,
+        amount: unallocated,
+      });
+  }
+  const result = { days, monthly };
+  if (!breakdownMatches(calculation, result))
+    throw Error("Daily salary does not reconcile");
+  return result;
+}
+
 export type PayrollEmployee = {
   id: string;
   name: string;
@@ -206,6 +353,8 @@ export type PayrollEmployee = {
   assignment?: SalaryAssignment;
   facts: PayrollFacts;
   calculation?: PayCalculation;
+  dailyBreakdown?: DailyPayBreakdown;
+  dailyBreakdownReconstructed?: boolean;
   adjustment?: Adjustment;
   payment?: PayrollPayment;
 };

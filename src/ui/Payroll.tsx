@@ -380,13 +380,13 @@ export function Payroll({
             "Review the selected employee’s salary and monthly breakdown.",
           actions: approved
             ? [
-                "Review locked earnings and deductions",
+                "Review daily earnings and locked monthly deductions",
                 "Record or correct the payment status",
                 "Preview and download an approved salary slip",
               ]
             : [
                 "Assign a salary grade or individual rate",
-                "Review attendance inputs and monthly adjustments",
+                "Review daily earnings, attendance and monthly adjustments",
                 "Preview and download a provisional salary slip",
               ],
         }}

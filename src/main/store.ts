@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import schema from "./schema.sql";
-import type { PayrollFacts } from "../shared/payroll";
+import type { PayrollFacts, PayrollDayFacts } from "../shared/payroll";
 import {
   dateKey,
   days,
@@ -603,33 +603,42 @@ export function open(path: string) {
         });
       });
   }
-  function payrollFacts(month: string) {
+  function emptyPayrollFacts(): PayrollFacts {
+    return {
+      calendarDays: 0,
+      workingDays: 0,
+      activeDays: 0,
+      payableDays: 0,
+      payableCalendarDays: 0,
+      workedMinutes: 0,
+      overtimeMinutes: 0,
+      lateMinutes: 0,
+      lateDays: 0,
+      absentDays: 0,
+      halfDays: 0,
+      shortDays: 0,
+      earlyMinutes: 0,
+      excessBreakMinutes: 0,
+      unpaidLeaveDays: 0,
+      paidLeaveDays: 0,
+      incompleteDays: 0,
+      pendingDays: 0,
+    };
+  }
+  function payrollAttendance(month: string) {
     const monthDays = days(month + "-01", "Monthly");
     const now = new Date();
     const today = dateKey(now);
     const people = roster();
-    const facts = new Map<string, PayrollFacts>(
+    const attendance = new Map<
+      string,
+      { facts: PayrollFacts; days: PayrollDayFacts[] }
+    >(
       people.map((employee) => [
         employee.id,
         {
-          calendarDays: monthDays.length,
-          workingDays: 0,
-          activeDays: 0,
-          payableDays: 0,
-          payableCalendarDays: 0,
-          workedMinutes: 0,
-          overtimeMinutes: 0,
-          lateMinutes: 0,
-          lateDays: 0,
-          absentDays: 0,
-          halfDays: 0,
-          shortDays: 0,
-          earlyMinutes: 0,
-          excessBreakMinutes: 0,
-          unpaidLeaveDays: 0,
-          paidLeaveDays: 0,
-          incompleteDays: 0,
-          pendingDays: 0,
+          facts: { ...emptyPayrollFacts(), calendarDays: monthDays.length },
+          days: [],
         },
       ]),
     );
@@ -649,61 +658,82 @@ export function open(path: string) {
         assigned(day).map((employee) => [employee.id, employee]),
       );
       for (const employee of people) {
-        const fact = facts.get(employee.id)!;
+        const summary = attendance.get(employee.id)!;
         const assignment = historical.get(employee.id);
         const schedule =
           assignment ?? firstAssignments.get(employee.id) ?? employee;
         const row = entries.get(day + ":" + employee.id);
         const off = row ? row.dayOff : Boolean(rest(schedule, day));
-        if (!off) fact.workingDays++;
-        if (day > today || (!assignment?.active && !row)) continue;
-        if (day < employee.joined) continue;
+        if (!off) summary.facts.workingDays++;
+        if (
+          day > today ||
+          (!assignment?.active && !row) ||
+          day < employee.joined
+        )
+          continue;
+        const fact = emptyPayrollFacts();
         if (assignment?.active || row?.arrival) fact.activeDays++;
         if (!row) {
           if (off && assignment?.active) fact.payableCalendarDays++;
-          continue;
-        }
-        const paidLeave = row.status === "Leave" && row.leaveType !== "Unpaid";
-        if (row.status === "Absent") fact.absentDays++;
-        if (row.status === "Half") fact.halfDays++;
-        if (row.status === "Short") fact.shortDays++;
-        if (row.status === "Leave") {
-          if (paidLeave) fact.paidLeaveDays++;
-          else fact.unpaidLeaveDays++;
-        }
-        if (
-          row.status === "Open" ||
-          row.status === "Lunch" ||
-          row.status === "Pending"
-        ) {
-          const endDate = row.overnight ? offset(day, 1) : day;
-          const shiftEnd = new Date(endDate + "T" + row.shiftEnd).getTime();
+        } else {
+          const paidLeave =
+            row.status === "Leave" && row.leaveType !== "Unpaid";
+          if (row.status === "Absent") fact.absentDays++;
+          if (row.status === "Half") fact.halfDays++;
+          if (row.status === "Short") fact.shortDays++;
+          if (row.status === "Leave") {
+            if (paidLeave) fact.paidLeaveDays++;
+            else fact.unpaidLeaveDays++;
+          }
           if (
-            now.getTime() >= shiftEnd ||
-            (row.returnDue && now.getTime() >= row.returnDue)
-          )
-            fact.incompleteDays++;
-          else fact.pendingDays++;
+            row.status === "Open" ||
+            row.status === "Lunch" ||
+            row.status === "Pending"
+          ) {
+            const endDate = row.overnight ? offset(day, 1) : day;
+            const shiftEnd = new Date(endDate + "T" + row.shiftEnd).getTime();
+            if (
+              now.getTime() >= shiftEnd ||
+              (row.returnDue && now.getTime() >= row.returnDue)
+            )
+              fact.incompleteDays++;
+            else fact.pendingDays++;
+          }
+          if (row.late > 0) fact.lateDays++;
+          fact.lateMinutes += row.late;
+          if (row.departure) {
+            fact.workedMinutes += row.worked;
+            fact.overtimeMinutes += row.overtime;
+            fact.earlyMinutes += row.early;
+            fact.excessBreakMinutes += row.excessMinutes;
+          }
+          const credit =
+            paidLeave || row.status === "Complete"
+              ? 1
+              : row.status === "Half"
+                ? 0.5
+                : 0;
+          if (!off) fact.payableDays += credit;
+          fact.payableCalendarDays += off ? 1 : credit;
         }
-        if (row.late > 0) fact.lateDays++;
-        fact.lateMinutes += row.late;
-        if (row.departure) {
-          fact.workedMinutes += row.worked;
-          fact.overtimeMinutes += row.overtime;
-          fact.earlyMinutes += row.early;
-          fact.excessBreakMinutes += row.excessMinutes;
-        }
-        const credit =
-          paidLeave || row.status === "Complete"
-            ? 1
-            : row.status === "Half"
-              ? 0.5
-              : 0;
-        if (!off) fact.payableDays += credit;
-        fact.payableCalendarDays += off ? 1 : credit;
+        const status = row?.holiday
+          ? row.arrival
+            ? "Holiday work"
+            : "Holiday"
+          : row?.status === "Leave"
+            ? row.leaveType + " leave"
+            : (row?.status ?? (off ? "Off" : "No record"));
+        summary.days.push({ date: day, status, facts: fact });
+        for (const key of Object.keys(fact) as (keyof PayrollFacts)[])
+          summary.facts[key] += fact[key];
       }
     }
-    return facts;
+    return attendance;
+  }
+  function payrollFacts(month: string) {
+    return new Map(
+      [...payrollAttendance(month)].map(([id, value]) => [id, value.facts]),
+    );
   }
   function workDay(id: string, day: string, time: string) {
     const prior = offset(day, -1),
@@ -845,5 +875,6 @@ export function open(path: string) {
     roster,
     report,
     payrollFacts,
+    payrollAttendance,
   };
 }

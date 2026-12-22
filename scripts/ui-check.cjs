@@ -344,7 +344,19 @@ async function call(op, x = {}) {
     await t
       .getByText("Deductions exceed gross earnings.", { exact: false })
       .waitFor({ state: "hidden" });
-    await snap("Payroll");
+    const dailyPay = t.getByRole("table", { name: "Amounts earned by date" });
+    await dailyPay.getByText("Payroll total", { exact: true }).waitFor();
+    await dailyPay
+      .locator("tfoot")
+      .getByText("₹42,500.00", { exact: true })
+      .waitFor();
+    await dailyPay.getByText("Fixed deduction", { exact: true }).waitFor();
+    await dailyPay.getByText("Synthetic adjustment", { exact: true }).waitFor();
+    await dailyPay
+      .locator("tbody tr[data-date]")
+      .first()
+      .scrollIntoViewIfNeeded();
+    await snap("Daily-payroll");
     await t.getByLabel("Extra earning (₹)").fill("999");
     await click("Preview salary slip");
     const slipPreview = t.getByRole("region", { name: "Salary slip preview" });
@@ -605,6 +617,11 @@ async function call(op, x = {}) {
       .fill("Synthetic payment");
     await click("Record as paid");
     await t.getByText("Paid · ₹35,000.00", { exact: true }).waitFor();
+    await dailyPay
+      .locator("tfoot")
+      .getByText("₹35,000.00", { exact: true })
+      .last()
+      .waitFor();
     await click("Preview salary slip");
     await document
       .getByRole("heading", { name: "Approved salary slip" })
