@@ -1147,9 +1147,14 @@ test("Payroll calculation bases and attendance rules use integer paise", () => {
     lateMinutes: 35,
     lateDays: 2,
     absentDays: 3,
+    halfDays: 2,
+    shortDays: 1,
+    earlyMinutes: 90,
+    excessBreakMinutes: 30,
     unpaidLeaveDays: 1,
     paidLeaveDays: 2,
     incompleteDays: 1,
+    pendingDays: 0,
   };
   const plan = {
     grade: "SDE 2",
@@ -1201,4 +1206,468 @@ test("Payroll calculation bases and attendance rules use integer paise", () => {
   assert.equal(result.gross, 4122500);
   assert.equal(result.deductions, 70000);
   assert.equal(result.net, 4052500);
+});
+
+test("Payroll rounds exact half-paise amounts and handles all attendance rule bases", () => {
+  const { calculatePay, salaryPlanSchema } = bundle("src/shared/payroll.ts");
+  const facts = {
+    calendarDays: 31,
+    workingDays: 26,
+    activeDays: 31,
+    payableDays: 20.5,
+    payableCalendarDays: 25.5,
+    workedMinutes: 9000,
+    overtimeMinutes: 90,
+    lateMinutes: 35,
+    lateDays: 2,
+    absentDays: 3,
+    halfDays: 2,
+    shortDays: 1,
+    earlyMinutes: 90,
+    excessBreakMinutes: 30,
+    unpaidLeaveDays: 1,
+    paidLeaveDays: 2,
+    incompleteDays: 1,
+    pendingDays: 0,
+  };
+  const plan = {
+    grade: "Test",
+    effective: "2024-02",
+    basis: "working",
+    rate: 45,
+    components: [],
+  };
+  const assignment = {
+    id: "TEST",
+    grade: "Test",
+    effective: "2024-02",
+    rate: null,
+  };
+  assert.equal(
+    calculatePay(plan, assignment, {
+      ...facts,
+      workingDays: 10,
+      payableDays: 7,
+    }).net,
+    32,
+  );
+  for (let days = 1; days <= 31; days++) {
+    for (let halves = 0; halves <= days * 2; halves++) {
+      for (const rate of [1, 45, 99, 2599999]) {
+        const expected = Math.floor((rate * halves + days) / (days * 2));
+        assert.equal(
+          calculatePay({ ...plan, rate }, assignment, {
+            ...facts,
+            workingDays: days,
+            payableDays: halves / 2,
+          }).net,
+          expected,
+        );
+      }
+    }
+  }
+  const rules = [
+    { name: "Half days", kind: "deduction", basis: "halfDays", rate: 10000 },
+    { name: "Short hours", kind: "deduction", basis: "shortDays", rate: 15000 },
+    {
+      name: "Unpaid equivalent",
+      kind: "deduction",
+      basis: "unpaidWorkingDays",
+      rate: 10000,
+    },
+    { name: "Early", kind: "deduction", basis: "earlyHours", rate: 10000 },
+    {
+      name: "Excess break",
+      kind: "deduction",
+      basis: "excessBreakHours",
+      rate: 10000,
+    },
+    { name: "Percent", kind: "earning", basis: "percent", rate: 1250 },
+  ];
+  const result = calculatePay(
+    { ...plan, basis: "monthly", rate: 100005, components: rules },
+    assignment,
+    facts,
+  );
+  assert.deepEqual(
+    result.lines.slice(1).map((line) => line.amount),
+    [20000, 15000, 60000, 15000, 5000, 12501],
+  );
+  assert.equal(result.net, 100005 + 12501 - 115000);
+  assert.equal(
+    calculatePay({ ...plan, rate: 100000 }, assignment, {
+      ...facts,
+      workingDays: 0,
+      payableDays: 0,
+    }).net,
+    0,
+  );
+  const noEmployment = {
+    ...facts,
+    activeDays: 0,
+    payableDays: 0,
+    payableCalendarDays: 0,
+    workedMinutes: 0,
+    overtimeMinutes: 0,
+    lateMinutes: 0,
+    lateDays: 0,
+    absentDays: 0,
+    halfDays: 0,
+    shortDays: 0,
+    earlyMinutes: 0,
+    excessBreakMinutes: 0,
+    unpaidLeaveDays: 0,
+    paidLeaveDays: 0,
+    incompleteDays: 0,
+    pendingDays: 0,
+  };
+  for (const basis of [
+    "monthly",
+    "employment",
+    "working",
+    "calendar",
+    "daily",
+    "hourly",
+  ]) {
+    assert.equal(
+      calculatePay({ ...plan, basis, rate: 4000000 }, assignment, noEmployment)
+        .net,
+      0,
+    );
+  }
+  assert.equal(
+    calculatePay(
+      { ...plan, basis: "monthly", rate: 4000000 },
+      { ...assignment, rate: 0 },
+      facts,
+    ).net,
+    0,
+  );
+  for (const rate of [-1, 1.2, Infinity, NaN, 10_000_000_001])
+    assert.equal(salaryPlanSchema.safeParse({ ...plan, rate }).success, false);
+  assert.equal(
+    salaryPlanSchema.safeParse({ ...plan, effective: "2024-13" }).success,
+    false,
+  );
+  assert.equal(
+    salaryPlanSchema.safeParse({
+      ...plan,
+      components: [
+        { name: "Invalid", kind: "deduction", basis: "percent", rate: 100001 },
+      ],
+    }).success,
+    false,
+  );
+});
+
+test("Payroll facts cover leap month, employment boundaries, holidays, leave and incomplete shifts", () => {
+  const s = open(":memory:");
+  try {
+    s.run(
+      "INSERT INTO employees VALUES('MID','Synthetic Employee','','General','Standard',1,'2024-02-10')",
+    );
+    s.snapshot(true);
+    s.run("INSERT INTO holidays VALUES('2024-02-14','Synthetic holiday')");
+    s.run("INSERT INTO rules VALUES('2024-02-01',240,480,5)");
+    s.run("INSERT INTO break_rules VALUES('2024-02-01',0,60)");
+    s.run("INSERT INTO allowances VALUES('MID','2024',18)");
+    s.manage(
+      {
+        op: "leave",
+        id: "MID",
+        day: "2024-02-12",
+        until: "2024-02-12",
+        kind: "Annual",
+        reason: "Training",
+      },
+      "Admin",
+      "test",
+    );
+    s.manage(
+      {
+        op: "leave",
+        id: "MID",
+        day: "2024-02-13",
+        until: "2024-02-13",
+        kind: "Unpaid",
+        reason: "Training",
+      },
+      "Admin",
+      "test",
+    );
+    s.record("MID", "2024-02-10", "09:12", "18:30", "Simulation");
+    s.manage(
+      {
+        op: "lunch",
+        id: "MID",
+        day: "2024-02-10",
+        started: "2024-02-10T12:00",
+        finished: "2024-02-10T13:05",
+        reason: "Training",
+      },
+      "Admin",
+      "test",
+    );
+    s.record("MID", "2024-02-14", "09:00", "12:00", "Simulation");
+    s.record("MID", "2024-02-15", "09:00", "13:20", "Simulation");
+    s.record("MID", "2024-02-16", "09:00", "12:00", "Simulation");
+    s.record("MID", "2024-02-19", "09:00", null, "Simulation");
+    s.record("MID", "2024-02-20", "08:55", "18:00", "Simulation");
+    s.manage(
+      {
+        op: "lunch",
+        id: "MID",
+        day: "2024-02-20",
+        started: "2024-02-20T12:00",
+        finished: "2024-02-20T12:45",
+        reason: "Training",
+      },
+      "Admin",
+      "test",
+    );
+    s.run(
+      "INSERT INTO assignments SELECT id,'2024-02-21',0,name,department,start,end,off FROM assignments WHERE id='MID'",
+    );
+    s.run("UPDATE employees SET active=0 WHERE id='MID'");
+    const actual = s.payrollFacts("2024-02").get("MID");
+    assert.deepEqual(actual, {
+      calendarDays: 29,
+      workingDays: 24,
+      activeDays: 11,
+      payableDays: 3.5,
+      payableCalendarDays: 6.5,
+      workedMinutes: 1613,
+      overtimeMinutes: 210,
+      lateMinutes: 7,
+      lateDays: 1,
+      absentDays: 1,
+      halfDays: 1,
+      shortDays: 1,
+      earlyMinutes: 640,
+      excessBreakMinutes: 5,
+      unpaidLeaveDays: 1,
+      paidLeaveDays: 1,
+      incompleteDays: 1,
+      pendingDays: 0,
+    });
+    assert.equal(s.payrollFacts("2024-03").get("MID").activeDays, 0);
+    assert.equal(s.payrollFacts("2024-01").get("MID").activeDays, 0);
+    const { payrollStore } = bundle("src/main/payroll.ts");
+    const { hasPayrollActivity, calculatePay } = bundle(
+      "src/shared/payroll.ts",
+    );
+    assert.equal(
+      calculatePay(
+        {
+          grade: "Test",
+          effective: "2024-02",
+          basis: "employment",
+          rate: 2900000,
+          components: [],
+        },
+        { id: "MID", grade: "Test", effective: "2024-02", rate: null },
+        actual,
+      ).net,
+      1100000,
+    );
+    const payroll = payrollStore(s);
+    const plan = {
+      grade: "Office",
+      effective: "2024-02",
+      basis: "working",
+      rate: 2400000,
+      components: [],
+    };
+    payroll.savePlan(plan);
+    assert.throws(
+      () => payroll.savePlan({ ...plan, grade: "office" }),
+      /already exists/,
+    );
+    assert.throws(
+      () =>
+        payroll.adjust({
+          id: "MID",
+          month: "2024-02",
+          earning: 100,
+          deduction: 0,
+          reason: "Bonus",
+        }),
+      /Assign a salary grade/,
+    );
+    payroll.assign({
+      id: "MID",
+      grade: "Office",
+      effective: "2024-02",
+      rate: null,
+    });
+    assert.equal(
+      payroll.review("2024-02").employees[0].calculation.net,
+      350000,
+    );
+    payroll.savePlan({
+      ...plan,
+      effective: "2024-03",
+      rate: 3000000,
+      basis: "monthly",
+    });
+    assert.equal(payroll.review("2024-02").plans[0].rate, 2400000);
+    assert.equal(payroll.review("2024-03").plans[0].rate, 3000000);
+    assert.equal(payroll.review("2024-03").employees[0].calculation.net, 0);
+    assert.equal(payroll.review("2024-01").employees[0].calculation, undefined);
+    payroll.adjust({
+      id: "MID",
+      month: "2024-03",
+      earning: 0,
+      deduction: 10000,
+      reason: "Final adjustment",
+    });
+    const settlement = payroll.review("2024-03").employees[0];
+    assert.equal(settlement.calculation.net, -10000);
+    assert.equal(hasPayrollActivity(settlement), true);
+    payroll.adjust({
+      id: "MID",
+      month: "2024-03",
+      earning: 75000,
+      deduction: 0,
+      reason: "Final settlement",
+    });
+    assert.equal(payroll.review("2024-03").employees[0].calculation.net, 75000);
+    payroll.adjust({
+      id: "MID",
+      month: "2024-03",
+      earning: 0,
+      deduction: 0,
+      reason: "",
+    });
+    assert.equal(
+      hasPayrollActivity(payroll.review("2024-03").employees[0]),
+      false,
+    );
+    payroll.assign({
+      id: "MID",
+      grade: "Office",
+      effective: "2024-02",
+      rate: 4800000,
+    });
+    assert.equal(
+      payroll.review("2024-02").employees[0].calculation.net,
+      700000,
+    );
+    payroll.assign({
+      id: "MID",
+      grade: "Office",
+      effective: "2024-02",
+      rate: null,
+    });
+    assert.equal(
+      payroll.review("2024-02").employees[0].calculation.net,
+      350000,
+    );
+    s.record("MID", "2024-02-19", "09:00", "18:00", "Manual");
+    assert.equal(s.payrollFacts("2024-02").get("MID").incompleteDays, 0);
+    assert.equal(
+      payroll.review("2024-02").employees[0].calculation.net,
+      450000,
+    );
+  } finally {
+    s.db.close();
+  }
+});
+
+test("Overnight hours belong to the shift month and all-off schedules avoid division by zero", () => {
+  const s = open(":memory:");
+  try {
+    s.run("INSERT INTO shifts VALUES('Night','21:00','06:00','0')");
+    s.run("INSERT INTO shifts VALUES('Rest','09:00','18:00','0,1,2,3,4,5,6')");
+    s.run(
+      "INSERT INTO employees VALUES('N','Night staff','','General','Night',1,'2024-02-29')",
+    );
+    s.run(
+      "INSERT INTO employees VALUES('R','Rest staff','','General','Rest',1,'2024-02-01')",
+    );
+    s.snapshot(true);
+    s.record(
+      "N",
+      "2024-02-29",
+      "21:00",
+      "07:00",
+      "Simulation",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "2024-02-29",
+      "2024-03-01",
+    );
+    s.manage(
+      {
+        op: "lunch",
+        id: "N",
+        day: "2024-02-29",
+        started: "2024-02-29T23:30",
+        finished: "2024-03-01T00:30",
+        reason: "Training",
+      },
+      "Admin",
+      "test",
+    );
+    const feb = s.payrollFacts("2024-02").get("N");
+    const mar = s.payrollFacts("2024-03").get("N");
+    assert.equal(feb.workedMinutes, 540);
+    assert.equal(feb.overtimeMinutes, 60);
+    assert.equal(feb.payableDays, 1);
+    assert.equal(mar.workedMinutes, 0);
+    assert.equal(mar.overtimeMinutes, 0);
+    const rest = s.payrollFacts("2024-02").get("R");
+    assert.equal(rest.workingDays, 0);
+    assert.equal(rest.payableCalendarDays, 29);
+    const { calculatePay } = bundle("src/shared/payroll.ts");
+    const plan = {
+      grade: "Rest",
+      effective: "2024-02",
+      basis: "working",
+      rate: 3000000,
+      components: [],
+    };
+    const assignment = {
+      id: "R",
+      grade: "Rest",
+      effective: "2024-02",
+      rate: null,
+    };
+    assert.equal(calculatePay(plan, assignment, rest).net, 0);
+    assert.equal(
+      calculatePay({ ...plan, basis: "calendar" }, assignment, rest).net,
+      3000000,
+    );
+  } finally {
+    s.db.close();
+  }
+});
+
+test("Payroll separates an ordinary in-progress shift from an overdue punch", (t) => {
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: new Date("2026-04-10T09:30:00"),
+  });
+  const s = open(":memory:");
+  try {
+    s.run(
+      "INSERT INTO employees VALUES('DAY','Working today','','General','Standard',1,'2026-04-10')",
+    );
+    s.snapshot(true);
+    s.record("DAY", "2026-04-10", "09:00", null, "Simulation");
+    const current = s.payrollFacts("2026-04").get("DAY");
+    assert.equal(current.pendingDays, 1);
+    assert.equal(current.incompleteDays, 0);
+    t.mock.timers.setTime(new Date("2026-04-10T18:01:00").getTime());
+    const overdue = s.payrollFacts("2026-04").get("DAY");
+    assert.equal(overdue.pendingDays, 0);
+    assert.equal(overdue.incompleteDays, 1);
+    s.record("DAY", "2026-04-10", "09:00", "18:00", "Manual");
+    assert.equal(s.payrollFacts("2026-04").get("DAY").incompleteDays, 0);
+    assert.equal(s.payrollFacts("2026-04").get("DAY").payableDays, 1);
+  } finally {
+    s.db.close();
+  }
 });

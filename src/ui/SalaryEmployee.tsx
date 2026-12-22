@@ -3,6 +3,7 @@ import { currency, toPaise } from "./SalaryPlanForm";
 import { Button, Card, Input, NativeSelect } from "./components/ui";
 import {
   componentBases,
+  unpaidWorkingDays,
   type Adjustment,
   type PayrollEmployee,
   type SalaryAssignment,
@@ -48,10 +49,16 @@ export function SalaryEmployee({
     ["Late arrivals", f.lateDays],
     ["Late minutes", f.lateMinutes],
     ["Absent days", f.absentDays],
+    ["Half days", f.halfDays],
+    ["Short-hours days", f.shortDays],
+    ["Unpaid working-day equivalents", unpaidWorkingDays(f)],
+    ["Early departure minutes", f.earlyMinutes],
+    ["Excess break minutes", f.excessBreakMinutes],
     ["Unpaid leave days", f.unpaidLeaveDays],
     ["Paid leave days", f.paidLeaveDays],
     ["Overtime hours", (f.overtimeMinutes / 60).toFixed(2)],
-    ["Pending / open days", f.incompleteDays],
+    ["Attendance days needing review", f.incompleteDays],
+    ["Pending / in-progress shifts", f.pendingDays],
   ];
   return (
     <div className="space-y-4">
@@ -73,6 +80,7 @@ export function SalaryEmployee({
           className="grid grid-cols-[1fr_1fr_auto] gap-3 items-end"
           onSubmit={(event) => {
             event.preventDefault();
+            if (busy) return;
             void assign({
               id: employee.id,
               effective: month,
@@ -88,7 +96,16 @@ export function SalaryEmployee({
               className="w-full"
               aria-label="Salary grade"
               value={grade}
-              onChange={(event) => setGrade(event.target.value)}
+              onChange={(event) => {
+                const selected = event.target.value;
+                setGrade(selected);
+                setOverride(
+                  selected === employee.assignment?.grade &&
+                    employee.assignment.rate != null
+                    ? String(employee.assignment.rate / 100)
+                    : "",
+                );
+              }}
             >
               <option value="">Choose grade</option>
               {plans.map((item) => (
@@ -141,6 +158,25 @@ export function SalaryEmployee({
               </Card>
             ))}
           </div>
+          {(f.incompleteDays > 0 || calc.net < 0) && (
+            <Card
+              className="border-amber-300 text-amber-800 dark:text-amber-200"
+              role="status"
+            >
+              {f.incompleteDays > 0 && (
+                <div>
+                  {f.incompleteDays} attendance days still need review. Payable
+                  days and hours may change.
+                </div>
+              )}
+              {calc.net < 0 && (
+                <div>
+                  Deductions exceed gross earnings. Review the pay rules and
+                  adjustment before payment.
+                </div>
+              )}
+            </Card>
+          )}
           <Card className="space-y-3">
             <h2>Attendance inputs</h2>
             <dl className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -207,6 +243,7 @@ export function SalaryEmployee({
               className="border-t pt-3 space-y-3"
               onSubmit={(event) => {
                 event.preventDefault();
+                if (busy) return;
                 void adjust({
                   id: employee.id,
                   month,

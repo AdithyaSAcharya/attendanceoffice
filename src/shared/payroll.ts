@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export const payBases = {
   monthly: "Fixed monthly salary",
+  employment: "Monthly salary / employed calendar days",
   working: "Monthly salary / scheduled working days",
   calendar: "Monthly salary / calendar days",
   daily: "Per payable working day",
@@ -14,6 +15,11 @@ export const componentBases = {
   lateDays: "Per late arrival",
   lateHours: "Per late hour",
   absentDays: "Per absent day",
+  halfDays: "Per half day",
+  shortDays: "Per short-hours day",
+  unpaidWorkingDays: "Per unpaid working-day equivalent",
+  earlyHours: "Per early departure hour",
+  excessBreakHours: "Per excess break hour",
   unpaidLeaveDays: "Per unpaid leave day",
   overtimeHours: "Per overtime hour",
   workedHours: "Per completed work hour",
@@ -60,9 +66,14 @@ export type PayrollFacts = {
   lateMinutes: number;
   lateDays: number;
   absentDays: number;
+  halfDays: number;
+  shortDays: number;
+  earlyMinutes: number;
+  excessBreakMinutes: number;
   unpaidLeaveDays: number;
   paidLeaveDays: number;
   incompleteDays: number;
+  pendingDays: number;
 };
 export type Adjustment = {
   id: string;
@@ -86,6 +97,30 @@ export type PayCalculation = {
   net: number;
 };
 
+type Ratio = readonly [number, number];
+
+function ratioValue([numerator, denominator]: Ratio) {
+  return denominator ? numerator / denominator : 0;
+}
+
+// Round non-negative monetary values to the nearest paise with exact integer
+// arithmetic, including when a fractional day or hour is exactly half a paise.
+function roundedAmount(rate: number, [numerator, denominator]: Ratio) {
+  if (!denominator) return 0;
+  const product = BigInt(rate) * BigInt(numerator);
+  const divisor = BigInt(denominator);
+  return Number((2n * product + divisor) / (2n * divisor));
+}
+
+export function unpaidWorkingDays(facts: PayrollFacts) {
+  return (
+    facts.absentDays +
+    facts.unpaidLeaveDays +
+    facts.shortDays +
+    facts.halfDays / 2
+  );
+}
+
 export function calculatePay(
   plan: SalaryPlan,
   assignment: SalaryAssignment,
@@ -93,38 +128,42 @@ export function calculatePay(
   adjustment?: Adjustment,
 ): PayCalculation {
   const rate = assignment.rate ?? plan.rate;
-  const quantities = {
-    monthly: facts.activeDays ? 1 : 0,
-    working: facts.workingDays ? facts.payableDays / facts.workingDays : 0,
-    calendar: facts.calendarDays
-      ? facts.payableCalendarDays / facts.calendarDays
-      : 0,
-    daily: facts.payableDays,
-    hourly: facts.workedMinutes / 60,
+  const quantities: Record<SalaryPlan["basis"], Ratio> = {
+    monthly: [facts.activeDays ? 1 : 0, 1],
+    employment: [facts.activeDays, facts.calendarDays],
+    working: [facts.payableDays * 2, facts.workingDays * 2],
+    calendar: [facts.payableCalendarDays * 2, facts.calendarDays * 2],
+    daily: [facts.payableDays * 2, 2],
+    hourly: [facts.workedMinutes, 60],
   };
   const quantity = quantities[plan.basis];
-  const base = Math.round(rate * quantity);
+  const base = roundedAmount(rate, quantity);
   const lines: PayLine[] = [
     {
       name: "Base salary",
       kind: "earning",
-      quantity,
+      quantity: ratioValue(quantity),
       rate,
       basis: payBases[plan.basis],
       amount: base,
     },
   ];
-  const units = {
-    fixed: facts.activeDays ? 1 : 0,
-    percent: base / 10_000,
-    lateDays: facts.lateDays,
-    lateHours: facts.lateMinutes / 60,
-    absentDays: facts.absentDays,
-    unpaidLeaveDays: facts.unpaidLeaveDays,
-    overtimeHours: facts.overtimeMinutes / 60,
-    workedHours: facts.workedMinutes / 60,
-    paidLeaveDays: facts.paidLeaveDays,
-    payableDays: facts.payableDays,
+  const units: Record<Component["basis"], Ratio> = {
+    fixed: [facts.activeDays ? 1 : 0, 1],
+    percent: [base, 10_000],
+    lateDays: [facts.lateDays, 1],
+    lateHours: [facts.lateMinutes, 60],
+    absentDays: [facts.absentDays, 1],
+    halfDays: [facts.halfDays, 1],
+    shortDays: [facts.shortDays, 1],
+    unpaidWorkingDays: [unpaidWorkingDays(facts) * 2, 2],
+    earlyHours: [facts.earlyMinutes, 60],
+    excessBreakHours: [facts.excessBreakMinutes, 60],
+    unpaidLeaveDays: [facts.unpaidLeaveDays, 1],
+    overtimeHours: [facts.overtimeMinutes, 60],
+    workedHours: [facts.workedMinutes, 60],
+    paidLeaveDays: [facts.paidLeaveDays, 1],
+    payableDays: [facts.payableDays * 2, 2],
   };
   for (const component of plan.components) {
     const unitsUsed = units[component.basis];
@@ -133,8 +172,9 @@ export function calculatePay(
       kind: component.kind,
       basis: componentBases[component.basis],
       rate: component.rate,
-      quantity: component.basis === "percent" ? base / 100 : unitsUsed,
-      amount: Math.round(component.rate * unitsUsed),
+      quantity:
+        component.basis === "percent" ? base / 100 : ratioValue(unitsUsed),
+      amount: roundedAmount(component.rate, unitsUsed),
     });
   }
   if (adjustment) {
@@ -171,3 +211,11 @@ export type PayrollReview = {
   plans: SalaryPlan[];
   employees: PayrollEmployee[];
 };
+
+// An adjustment can be part of a final settlement even after employment ends.
+export function hasPayrollActivity(employee: PayrollEmployee) {
+  return (
+    employee.facts.activeDays > 0 ||
+    Boolean(employee.adjustment?.earning || employee.adjustment?.deduction)
+  );
+}

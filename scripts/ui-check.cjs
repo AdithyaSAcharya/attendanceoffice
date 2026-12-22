@@ -309,6 +309,17 @@ async function call(op, x = {}) {
     await t.keyboard.press("Escape");
     await gradeEditor.waitFor({ state: "hidden" });
     await t.getByText("₹42,500.00", { exact: true }).first().waitFor();
+    await t.getByLabel("Extra deduction (₹)").fill("50000");
+    await click("Save adjustment");
+    await t
+      .getByText("Deductions exceed gross earnings.", { exact: false })
+      .waitFor();
+    await t.getByLabel("Extra deduction (₹)").fill("0");
+    await click("Save adjustment");
+    await t.getByText("₹42,500.00", { exact: true }).first().waitFor();
+    await t
+      .getByText("Deductions exceed gross earnings.", { exact: false })
+      .waitFor({ state: "hidden" });
     await snap("Payroll");
     await click("Employees");
     await click("View details for Asha Rao (T101)");

@@ -156,6 +156,24 @@ export function SalaryPlanForm({
                     </option>
                   ))}
                 </NativeSelect>
+                {basis === "monthly" ? (
+                  <span className="font-normal text-slate-500">
+                    Full base pay for any employed days in the selected month.
+                  </span>
+                ) : basis === "employment" ? (
+                  <span className="font-normal text-slate-500">
+                    Prorates for joining or leaving mid-month. Attendance
+                    deductions are configured separately.
+                  </span>
+                ) : basis === "hourly" ? (
+                  <span className="font-normal text-slate-500">
+                    All completed work hours, including overtime hours.
+                  </span>
+                ) : (
+                  <span className="font-normal text-slate-500">
+                    Base pay already reflects payable attendance and leave.
+                  </span>
+                )}
               </label>
               <label>
                 {basis === "hourly"

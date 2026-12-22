@@ -24,6 +24,15 @@ export function payrollStore(
     );
   }
   function savePlan(plan: SalaryPlan) {
+    if (
+      !store.all("SELECT 1 FROM salary_plans WHERE grade=?", plan.grade)
+        .length &&
+      store.all(
+        "SELECT 1 FROM salary_plans WHERE grade=? COLLATE NOCASE",
+        plan.grade,
+      ).length
+    )
+      throw Error("A salary grade with this name already exists");
     store.run(
       "INSERT INTO salary_plans VALUES(?,?,?,?,?) ON CONFLICT(grade,effective) DO UPDATE SET basis=excluded.basis,rate=excluded.rate,components=excluded.components",
       plan.grade,
@@ -59,6 +68,15 @@ export function payrollStore(
       );
       return;
     }
+    const assignment = store.all(
+      "SELECT grade FROM salary_assignments WHERE id=? AND effective<=? ORDER BY effective DESC LIMIT 1",
+      item.id,
+      item.month,
+    )[0];
+    if (!assignment || !planAt(assignment.grade, item.month))
+      throw Error(
+        "Assign a salary grade for this month before adding an adjustment",
+      );
     store.run(
       "INSERT INTO salary_adjustments VALUES(?,?,?,?,?) ON CONFLICT(id,month) DO UPDATE SET earning=excluded.earning,deduction=excluded.deduction,reason=excluded.reason",
       item.id,

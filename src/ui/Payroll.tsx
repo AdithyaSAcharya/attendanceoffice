@@ -3,6 +3,7 @@ import { Plus } from "lucide-react";
 import { dateKey } from "../shared/domain";
 import {
   payBases,
+  hasPayrollActivity,
   type Adjustment,
   type PayrollReview,
   type SalaryAssignment,
@@ -66,6 +67,7 @@ export function Payroll({
     };
   }, [api, month, revision, attempt, onExpired]);
   async function save(operation: () => Promise<unknown>) {
+    if (busy) return false;
     setBusy(true);
     setError("");
     setFeedback("");
@@ -90,14 +92,33 @@ export function Payroll({
     setEdit(grade);
   }
   const employee = data?.employees.find((item) => item.id === employeeId);
-  const assigned =
+  const currentMonth = dateKey().slice(0, 7);
+  const eligible =
     data?.employees.filter(
-      (item) => !!item.calculation && (item.facts.activeDays || item.active),
+      (item) =>
+        hasPayrollActivity(item) || (month >= currentMonth && item.active),
     ) ?? [];
-  const total = assigned.reduce(
-    (sum, item) => sum + (item.calculation?.net ?? 0),
+  const assigned = eligible.filter(
+    (item) => !!item.calculation && hasPayrollActivity(item),
+  );
+  const totals = assigned.reduce(
+    (sum, item) => ({
+      gross: sum.gross + (item.calculation?.gross ?? 0),
+      deductions: sum.deductions + (item.calculation?.deductions ?? 0),
+      net: sum.net + (item.calculation?.net ?? 0),
+    }),
+    { gross: 0, deductions: 0, net: 0 },
+  );
+  const unassigned = eligible.filter(
+    (item) => !item.calculation && hasPayrollActivity(item),
+  ).length;
+  const incomplete = eligible.reduce(
+    (sum, item) => sum + item.facts.incompleteDays,
     0,
   );
+  const negative = assigned.filter(
+    (item) => (item.calculation?.net ?? 0) < 0,
+  ).length;
   return (
     <div className="space-y-4">
       <Card className="space-y-3">
@@ -105,9 +126,11 @@ export function Payroll({
           <div>
             <h2>Monthly payroll</h2>
             <p>
-              {month >= dateKey().slice(0, 7)
-                ? "Provisional • current attendance through today"
-                : "Historical attendance calculation"}
+              {month > currentMonth
+                ? "Future payroll planning"
+                : month === currentMonth
+                  ? "Provisional • current attendance through today"
+                  : "Historical attendance calculation"}
             </p>
           </div>
           <label>
@@ -137,8 +160,41 @@ export function Payroll({
               <strong>{assigned.length}</strong> employees with payroll
             </span>
             <span>
-              Net payroll <strong>{currency(total)}</strong>
+              Gross payroll <strong>{currency(totals.gross)}</strong>
             </span>
+            <span>
+              Deductions <strong>{currency(totals.deductions)}</strong>
+            </span>
+            <span>
+              Net payroll <strong>{currency(totals.net)}</strong>
+            </span>
+          </div>
+        )}
+        {data && (unassigned > 0 || incomplete > 0 || negative > 0) && (
+          <div
+            role="status"
+            className="rounded-lg border border-amber-300 bg-amber-50 p-3 space-y-1 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+          >
+            <div className="font-semibold">Payroll needs review</div>
+            {unassigned > 0 && (
+              <div>
+                {unassigned}{" "}
+                {unassigned === 1 ? "employee needs" : "employees need"} a
+                salary assignment.
+              </div>
+            )}
+            {incomplete > 0 && (
+              <div>
+                {incomplete} attendance days need review after their scheduled
+                end or break return time.
+              </div>
+            )}
+            {negative > 0 && (
+              <div>
+                {negative} {negative === 1 ? "employee has" : "employees have"}{" "}
+                deductions exceeding gross earnings.
+              </div>
+            )}
           </div>
         )}
       </Card>
@@ -266,37 +322,41 @@ export function Payroll({
                   </tr>
                 </thead>
                 <tbody>
-                  {data.employees
-                    .filter((item) => item.active || item.facts.activeDays)
-                    .map((item) => (
-                      <tr key={item.id}>
-                        <td>
-                          <Button
-                            className="px-0"
-                            variant="ghost"
-                            onClick={() => selectEmployee(item.id)}
-                          >
-                            {item.name}
-                          </Button>
-                        </td>
-                        <td>{item.assignment?.grade ?? "Unassigned"}</td>
-                        <td>
-                          {item.calculation
-                            ? currency(item.calculation.gross)
-                            : "—"}
-                        </td>
-                        <td>
-                          {item.calculation
-                            ? currency(item.calculation.deductions)
-                            : "—"}
-                        </td>
-                        <td>
-                          {item.calculation
-                            ? currency(item.calculation.net)
-                            : "—"}
-                        </td>
-                      </tr>
-                    ))}
+                  {eligible.map((item) => (
+                    <tr key={item.id}>
+                      <td>
+                        <Button
+                          className="px-0"
+                          variant="ghost"
+                          onClick={() => selectEmployee(item.id)}
+                        >
+                          {item.name}
+                        </Button>
+                      </td>
+                      <td>{item.assignment?.grade ?? "Unassigned"}</td>
+                      <td>
+                        {item.calculation
+                          ? currency(item.calculation.gross)
+                          : "—"}
+                      </td>
+                      <td>
+                        {item.calculation
+                          ? currency(item.calculation.deductions)
+                          : "—"}
+                      </td>
+                      <td
+                        className={
+                          item.calculation && item.calculation.net < 0
+                            ? "font-medium text-red-600"
+                            : undefined
+                        }
+                      >
+                        {item.calculation
+                          ? currency(item.calculation.net)
+                          : "—"}
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             )}

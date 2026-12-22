@@ -603,7 +603,8 @@ export function open(path: string) {
   }
   function payrollFacts(month: string) {
     const monthDays = days(month + "-01", "Monthly");
-    const today = dateKey();
+    const now = new Date();
+    const today = dateKey(now);
     const people = roster();
     const facts = new Map<string, PayrollFacts>(
       people.map((employee) => [
@@ -619,9 +620,14 @@ export function open(path: string) {
           lateMinutes: 0,
           lateDays: 0,
           absentDays: 0,
+          halfDays: 0,
+          shortDays: 0,
+          earlyMinutes: 0,
+          excessBreakMinutes: 0,
           unpaidLeaveDays: 0,
           paidLeaveDays: 0,
           incompleteDays: 0,
+          pendingDays: 0,
         },
       ]),
     );
@@ -657,6 +663,8 @@ export function open(path: string) {
         }
         const paidLeave = row.status === "Leave" && row.leaveType !== "Unpaid";
         if (row.status === "Absent") fact.absentDays++;
+        if (row.status === "Half") fact.halfDays++;
+        if (row.status === "Short") fact.shortDays++;
         if (row.status === "Leave") {
           if (paidLeave) fact.paidLeaveDays++;
           else fact.unpaidLeaveDays++;
@@ -665,13 +673,23 @@ export function open(path: string) {
           row.status === "Open" ||
           row.status === "Lunch" ||
           row.status === "Pending"
-        )
-          fact.incompleteDays++;
+        ) {
+          const endDate = row.overnight ? offset(day, 1) : day;
+          const shiftEnd = new Date(endDate + "T" + row.shiftEnd).getTime();
+          if (
+            now.getTime() >= shiftEnd ||
+            (row.returnDue && now.getTime() >= row.returnDue)
+          )
+            fact.incompleteDays++;
+          else fact.pendingDays++;
+        }
         if (row.late > 0) fact.lateDays++;
         fact.lateMinutes += row.late;
         if (row.departure) {
           fact.workedMinutes += row.worked;
           fact.overtimeMinutes += row.overtime;
+          fact.earlyMinutes += row.early;
+          fact.excessBreakMinutes += row.excessMinutes;
         }
         const credit =
           paidLeave || row.status === "Complete"
