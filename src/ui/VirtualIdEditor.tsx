@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from "react";
-import { Camera, Trash2, X } from "lucide-react";
+import { useState } from "react";
+import { Camera, Trash2 } from "lucide-react";
 import {
   bloodGroups,
   type VirtualId,
   type VirtualIdFields,
 } from "../shared/virtualId";
-import { Button, Input, NativeSelect } from "./components/ui";
+import { Button, Card, Input, NativeSelect } from "./components/ui";
 import { VirtualIdCard } from "./VirtualIdCard";
+import { DetailPage } from "./components/PageLayout";
 
 export type VirtualIdAPI = {
   load: (id?: string) => Promise<VirtualId[]>;
@@ -28,18 +29,12 @@ export function VirtualIdEditor({
   onClose: () => void;
   onExpired: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [current, setCurrent] = useState(card);
   const [designation, setDesignation] = useState(card.designation);
   const [bloodGroup, setBloodGroup] = useState(card.bloodGroup);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
-  useEffect(() => {
-    const element = dialog.current;
-    element?.showModal();
-    return () => element?.close();
-  }, []);
   async function perform(
     operation: () => Promise<VirtualId | null>,
     message: string,
@@ -67,36 +62,26 @@ export function VirtualIdEditor({
     }
   }
   return (
-    <dialog
-      ref={dialog}
-      aria-labelledby="virtual-id-editor-title"
-      className="m-auto w-[92vw] max-w-3xl max-h-[90vh] rounded-xl border bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-950/50 dark:bg-slate-900 dark:text-slate-100"
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) onClose();
+    <DetailPage
+      title="Edit virtual ID"
+      context={card.name + " · " + card.id}
+      guide={{
+        description:
+          "Manage the visible information on this employee's ID card.",
+        actions: [
+          "Upload, replace or remove the employee photo",
+          "Update the designation and blood group",
+          "Preview the card before saving details",
+        ],
       }}
+      backLabel="Back to virtual IDs"
+      onBack={onClose}
+      busy={busy}
+      wide
     >
-      <div className="flex max-h-[90vh] flex-col">
-        <header className="shrink-0 items-center justify-between border-b px-5 py-4">
-          <div>
-            <h2 id="virtual-id-editor-title" className="mb-1">
-              Edit virtual ID
-            </h2>
-            <p>
-              {card.name} · {card.id}
-            </p>
-          </div>
-          <Button
-            variant="ghost"
-            aria-label="Close virtual ID editor"
-            disabled={busy}
-            onClick={onClose}
-          >
-            <X size={18} />
-          </Button>
-        </header>
+      <Card className="p-0">
         <form
-          className="flex min-h-0 flex-col flex-nowrap items-stretch gap-0"
+          className="block"
           onSubmit={(event) => {
             event.preventDefault();
             if (!busy)
@@ -109,7 +94,7 @@ export function VirtualIdEditor({
         >
           <fieldset
             disabled={busy}
-            className="min-h-0 flex-1 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-5 p-5"
+            className="grid grid-cols-1 md:grid-cols-2 gap-6 p-6"
           >
             <div className="space-y-4">
               <VirtualIdCard card={{ ...current, designation, bloodGroup }} />
@@ -204,7 +189,7 @@ export function VirtualIdEditor({
             </div>
           </footer>
         </form>
-      </div>
-    </dialog>
+      </Card>
+    </DetailPage>
   );
 }

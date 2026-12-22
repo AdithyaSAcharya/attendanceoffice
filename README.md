@@ -90,3 +90,8 @@ Choose a completed calendar month in Payroll. Check the totals and resolve missi
 Use **Export payroll Excel** to save a workbook with payroll totals, individual earnings and deductions, attendance quantities and payment status. Select an employee or use the PDF action beside their name to save a salary slip. Unapproved exports are clearly marked draft.
 
 In an approved month, select an employee and use **Record as paid** to record the full salary amount after payment. Enter the payment date, method and optional reference. Edit the payment details or use **Mark unpaid** with a reason to correct a mistaken record. Clockdesk tracks the payment record locally. Schema 9 stores approved snapshots and payment records and supports restoring earlier backups.
+
+
+## Page navigation
+
+Each workspace page includes a short guide to available actions. The employee profile links to separate attendance, leave history, personal details, virtual ID and salary pages. Open the employee profile to enroll or remove a fingerprint, send a manual WhatsApp message, or archive or reactivate an employee. Employee, attendance, shift, holiday, department, password, leave-allowance, salary-grade and ID-card editors open as full pages with Back and Cancel actions. Choose Manage salary grades to review pay structures, or select an employee to open their salary details. Native file selection and final destructive-action confirmations remain available.

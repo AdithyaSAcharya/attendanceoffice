@@ -1,10 +1,20 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, Pencil } from "lucide-react";
+import {
+  ArrowLeft,
+  Pencil,
+  ChevronRight,
+  CalendarCheck,
+  IdCard,
+  ShieldCheck,
+  Wallet,
+  Clock,
+} from "lucide-react";
 import { dateKey } from "../shared/domain";
 import { Person, pretty } from "./Attendance";
 import { EmployeeAttendance } from "./EmployeeAttendance";
 import { PersonalDetails, type PersonalAPI } from "./PersonalDetails";
 import { LeaveHistory } from "./LeaveHistory";
+import { DetailPage, PageGuide, pageGuides } from "./components/PageLayout";
 import { VirtualIds } from "./VirtualIds";
 import type { VirtualIdAPI } from "./VirtualIdEditor";
 import { Button, Card, Input, NativeSelect } from "./components/ui";
@@ -38,6 +48,10 @@ export function EmployeeDetails({
   onEdit,
   onLeave,
   onCancel,
+  onEnrollment,
+  onArchive,
+  onMessage,
+  canEnroll,
 }: {
   employee: Employee;
   data: EmployeeData;
@@ -53,13 +67,17 @@ export function EmployeeDetails({
   onEdit: () => void;
   onLeave: (year: string) => void;
   onCancel: (booking: LeaveBooking) => void;
+  onEnrollment: () => void;
+  onArchive: () => void;
+  onMessage: () => void;
+  canEnroll: boolean;
 }) {
   const currentMonth = dateKey().slice(0, 7);
   const [month, setMonth] = useState(currentMonth);
   const [year, setYear] = useState(currentMonth.slice(0, 4));
   const [section, setSection] = useState<
-    "attendance" | "leave" | "personal" | "virtual"
-  >("attendance");
+    "overview" | "attendance" | "leave" | "personal" | "virtual"
+  >("overview");
   const [attempt, retry] = useState(0);
   const [result, setResult] = useState<{
     month: string;
@@ -130,11 +148,185 @@ export function EmployeeDetails({
     ["Paid leave · " + year, balance.remaining + " days left"],
   ];
 
+  function backToProfile() {
+    setSection("overview");
+    window.scrollTo(0, 0);
+  }
+  function openSection(value: typeof section) {
+    setSection(value);
+    window.scrollTo(0, 0);
+  }
+  if (section === "personal")
+    return (
+      <PersonalDetails
+        id={employee.id}
+        api={personalAPI}
+        onExpired={onExpired}
+        onSaved={onSaved}
+        onBack={backToProfile}
+      />
+    );
+  if (section === "virtual")
+    return (
+      <VirtualIds
+        id={employee.id}
+        api={virtualIdAPI}
+        onExpired={onExpired}
+        onSaved={onVirtualIdSaved}
+        revision={data}
+        onBack={backToProfile}
+      />
+    );
+  if (section === "attendance")
+    return (
+      <DetailPage
+        title="Employee attendance"
+        context={employee.name + " · " + employee.id}
+        backLabel="Back to employee profile"
+        onBack={backToProfile}
+        wide
+        guide={{
+          description: "Review monthly attendance for this employee.",
+          actions: [
+            "See the daily status, check-in and check-out",
+            "Review worked time, breaks and overtime",
+            "Choose a month to view historical attendance",
+          ],
+        }}
+      >
+        <Card className="flex items-end justify-between gap-3">
+          <div>
+            <h2 className="mb-1">Attendance records</h2>
+            <p>
+              {employee.name} · {employee.department}
+            </p>
+          </div>
+          <label>
+            Attendance month
+            <Input
+              type="month"
+              min={employee.joined.slice(0, 7)}
+              max={currentMonth}
+              value={month}
+              onChange={(event) => {
+                const value = event.target.value;
+                if (
+                  /^\d{4}-\d{2}$/.test(value) &&
+                  value >= employee.joined.slice(0, 7) &&
+                  value <= currentMonth
+                ) {
+                  setMonth(value);
+                  setYear(value.slice(0, 4));
+                }
+              }}
+            />
+          </label>
+        </Card>
+        {current?.rows ? (
+          <EmployeeAttendance rows={current.rows} />
+        ) : (
+          <Card>
+            {current?.error ? (
+              <div className="flex items-center justify-between gap-3">
+                <p role="alert">{current.error}</p>
+                <Button variant="outline" onClick={() => retry(attempt + 1)}>
+                  Retry
+                </Button>
+              </div>
+            ) : (
+              <p role="status">Loading attendance…</p>
+            )}
+          </Card>
+        )}
+      </DetailPage>
+    );
+  if (section === "leave")
+    return (
+      <DetailPage
+        title="Employee leave history"
+        context={employee.name + " · " + employee.id}
+        backLabel="Back to employee profile"
+        onBack={backToProfile}
+        wide
+        guide={{
+          description:
+            "View the employee's approved leave bookings and annual balance.",
+          actions: [
+            "Choose a leave year",
+            "Review paid and unpaid leave bookings",
+            "Manage the allowance or cancel an approved leave booking",
+          ],
+        }}
+      >
+        <Card className="space-y-4">
+          <header className="items-end justify-between">
+            <div>
+              <h2 className="mb-1">Leave balance</h2>
+              <p>
+                {balance.used} booked of {balance.allowance} paid days ·{" "}
+                {balance.remaining} remaining
+              </p>
+            </div>
+            <div className="flex flex-wrap items-end gap-3">
+              <label>
+                Leave year
+                <NativeSelect
+                  aria-label="Leave year"
+                  value={year}
+                  onChange={(event) => setYear(event.target.value)}
+                >
+                  {years.map((value) => (
+                    <option key={value}>{value}</option>
+                  ))}
+                </NativeSelect>
+              </label>
+              <Button variant="outline" onClick={() => onLeave(year)}>
+                Manage leave
+              </Button>
+            </div>
+          </header>
+          <LeaveHistory {...{ bookings, onCancel, busy }} />
+        </Card>
+      </DetailPage>
+    );
+  const sections = [
+    {
+      label: "Attendance",
+      description: "Monthly daily records, work hours and overtime",
+      icon: Clock,
+      open: () => openSection("attendance"),
+    },
+    {
+      label: "Leave history",
+      description: "Approved leave and annual paid-day balance",
+      icon: CalendarCheck,
+      open: () => openSection("leave"),
+    },
+    {
+      label: "Personal details",
+      description: "Protected identification and bank details",
+      icon: ShieldCheck,
+      open: () => openSection("personal"),
+    },
+    {
+      label: "Virtual ID",
+      description: "Employee card, photo and blood group",
+      icon: IdCard,
+      open: () => openSection("virtual"),
+    },
+    {
+      label: "Salary & payroll",
+      description: "Salary grade, monthly pay and payment history",
+      icon: Wallet,
+      open: onPayroll,
+    },
+  ];
   return (
     <div className="space-y-5">
       <Button variant="ghost" onClick={onBack} className="-ml-2">
-        <ArrowLeft size={16} aria-hidden="true" /> Back to employees
+        <ArrowLeft size={16} /> Back to employees
       </Button>
+      <PageGuide guide={pageGuides["Employee details"]} />
       <Card className="space-y-5">
         <header className="items-center justify-between">
           <div className="flex items-center flex-wrap gap-3">
@@ -157,127 +349,53 @@ export function EmployeeDetails({
             </div>
           ))}
         </dl>
-      </Card>
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div
-          className="flex flex-wrap gap-2"
-          aria-label="Employee detail sections"
-        >
+        <div className="flex flex-wrap gap-2 border-t pt-4 items-center">
+          {canEnroll && !!employee.active && (
+            <Button variant="outline" disabled={busy} onClick={onEnrollment}>
+              {employee.enrolled ? "Remove fingerprint" : "Enroll fingerprint"}
+            </Button>
+          )}
+          {!!employee.active && employee.phone && (
+            <Button variant="outline" disabled={busy} onClick={onMessage}>
+              WhatsApp message
+            </Button>
+          )}
           <Button
-            variant={section === "attendance" ? "default" : "outline"}
-            aria-pressed={section === "attendance"}
-            onClick={() => setSection("attendance")}
+            variant="ghost"
+            disabled={busy}
+            className="ml-auto"
+            onClick={onArchive}
           >
-            Attendance
-          </Button>
-          <Button
-            variant={section === "leave" ? "default" : "outline"}
-            aria-pressed={section === "leave"}
-            onClick={() => setSection("leave")}
-          >
-            Leave history
-          </Button>
-          <Button
-            variant={section === "personal" ? "default" : "outline"}
-            aria-pressed={section === "personal"}
-            onClick={() => setSection("personal")}
-          >
-            Personal details
-          </Button>
-          <Button
-            variant={section === "virtual" ? "default" : "outline"}
-            aria-pressed={section === "virtual"}
-            onClick={() => setSection("virtual")}
-          >
-            Virtual ID
-          </Button>
-          <Button variant="outline" onClick={onPayroll}>
-            Salary &amp; payroll
+            {employee.active ? "Archive employee" : "Activate employee"}
           </Button>
         </div>
-        {(section === "attendance" || section === "leave") && (
-          <label>
-            {section === "attendance" ? "Attendance month" : "Leave year"}
-            {section === "attendance" ? (
-              <Input
-                type="month"
-                min={employee.joined.slice(0, 7)}
-                max={currentMonth}
-                value={month}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  if (
-                    /^\d{4}-\d{2}$/.test(value) &&
-                    value >= employee.joined.slice(0, 7) &&
-                    value <= currentMonth
-                  ) {
-                    setMonth(value);
-                    setYear(value.slice(0, 4));
-                  }
-                }}
-              />
-            ) : (
-              <NativeSelect
-                value={year}
-                onChange={(event) => setYear(event.target.value)}
-              >
-                {years.map((value) => (
-                  <option key={value}>{value}</option>
-                ))}
-              </NativeSelect>
-            )}
-          </label>
-        )}
-      </div>
-      {section === "virtual" ? (
-        <VirtualIds
-          id={employee.id}
-          api={virtualIdAPI}
-          onExpired={onExpired}
-          onSaved={onVirtualIdSaved}
-          revision={data}
-        />
-      ) : section === "personal" ? (
-        <PersonalDetails
-          id={employee.id}
-          api={personalAPI}
-          onExpired={onExpired}
-          onSaved={onSaved}
-        />
-      ) : section === "attendance" ? (
-        current?.rows ? (
-          <EmployeeAttendance rows={current.rows} />
-        ) : (
-          <Card>
-            {current?.error ? (
-              <div className="flex items-center justify-between gap-3">
-                <p role="alert">{current.error}</p>
-                <Button variant="outline" onClick={() => retry(attempt + 1)}>
-                  Retry
-                </Button>
-              </div>
-            ) : (
-              <p role="status">Loading attendance…</p>
-            )}
-          </Card>
-        )
-      ) : (
-        <Card>
-          <header className="mb-4 items-center justify-between">
-            <div>
-              <h2 className="mb-1">Approved leave · {year}</h2>
-              <p>
-                {balance.used} of {balance.allowance} paid days booked ·{" "}
-                {balance.remaining} remaining
-              </p>
-            </div>
-            <Button variant="outline" onClick={() => onLeave(year)}>
-              Manage leave
-            </Button>
-          </header>
-          <LeaveHistory {...{ bookings, onCancel, busy }} />
-        </Card>
-      )}
+      </Card>
+
+      <section aria-label="Employee detail sections" className="space-y-3">
+        <h2 className="mb-0">Employee records</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {sections.map(({ label, description, icon: Icon, open }) => (
+            <button
+              key={label}
+              type="button"
+              aria-label={label}
+              onClick={open}
+              className="rounded-xl border bg-white dark:bg-slate-900 p-4 flex items-center gap-3 text-left shadow-sm hover:border-teal-500 focus-visible:ring-2 focus-visible:ring-teal-500"
+            >
+              <span className="flex items-center justify-center shrink-0 h-10 w-10 rounded-lg bg-teal-50 text-teal-700 dark:bg-teal-950 dark:text-teal-300">
+                <Icon size={19} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <strong className="block font-semibold">{label}</strong>
+                <span className="block text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  {description}
+                </span>
+              </span>
+              <ChevronRight size={17} className="shrink-0 text-slate-400" />
+            </button>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }

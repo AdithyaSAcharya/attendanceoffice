@@ -8,6 +8,7 @@ import {
   type PersonalSummary,
 } from "../shared/personal";
 import { Button, Card, Input } from "./components/ui";
+import { DetailPage } from "./components/PageLayout";
 
 const fields = Object.keys(personalFields) as PersonalField[];
 export type PersonalAPI = {
@@ -19,11 +20,13 @@ export function PersonalDetails({
   api,
   onExpired,
   onSaved,
+  onBack,
 }: {
   id: string;
   api: PersonalAPI;
   onExpired: () => void;
   onSaved: () => void;
+  onBack?: () => void;
 }) {
   const [summary, setSummary] = useState<PersonalSummary>();
   const [editing, setEditing] = useState(false);
@@ -88,24 +91,26 @@ export function PersonalDetails({
       setBusy(false);
     }
   }
-  return (
+  const content = (
     <Card className="space-y-4">
-      <header className="items-center justify-between">
-        <div>
-          <h2 className="flex items-center gap-2">
-            <ShieldCheck size={18} /> Personal and bank details
-          </h2>
-          <p>
-            Stored securely on this computer. Identification and account numbers
-            are masked.
-          </p>
-        </div>
-        {summary && !editing && (
-          <Button variant="outline" onClick={() => setEditing(true)}>
-            Edit details
-          </Button>
-        )}
-      </header>
+      {!editing && (
+        <header className="items-center justify-between">
+          <div>
+            <h2 className="flex items-center gap-2">
+              <ShieldCheck size={18} /> Personal and bank details
+            </h2>
+            <p>
+              Stored securely on this computer. Identification and account
+              numbers are masked.
+            </p>
+          </div>
+          {summary && !editing && (
+            <Button variant="outline" onClick={() => setEditing(true)}>
+              Edit details
+            </Button>
+          )}
+        </header>
+      )}
       {error && (
         <p className="text-red-600" role="alert">
           {error}
@@ -121,7 +126,7 @@ export function PersonalDetails({
         )
       ) : editing ? (
         <form
-          className="space-y-4"
+          className="block space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
             void save();
@@ -253,5 +258,44 @@ export function PersonalDetails({
         </dl>
       )}
     </Card>
+  );
+  return editing ? (
+    <DetailPage
+      title="Edit personal and bank details"
+      context={id}
+      guide={{
+        description:
+          "Update the protected identification and bank information for this employee.",
+        actions: [
+          "Replace a saved value or leave the field empty to keep it",
+          "Select Clear to remove stored values",
+          "Save identification and banking details securely",
+        ],
+      }}
+      backLabel="Back to personal details"
+      onBack={cancel}
+      busy={busy}
+    >
+      {content}
+    </DetailPage>
+  ) : onBack ? (
+    <DetailPage
+      title="Personal details"
+      context={id}
+      guide={{
+        description: "View protected personal and bank information.",
+        actions: [
+          "Review masked identification and account numbers",
+          "Open the editor to securely update or clear saved details",
+        ],
+      }}
+      backLabel="Back to employee profile"
+      onBack={onBack}
+      busy={busy}
+    >
+      {content}
+    </DetailPage>
+  ) : (
+    content
   );
 }

@@ -4,6 +4,7 @@ import type { VirtualId } from "../shared/virtualId";
 import { Button, Card, Input, NativeSelect } from "./components/ui";
 import { VirtualIdCard } from "./VirtualIdCard";
 import { VirtualIdEditor, type VirtualIdAPI } from "./VirtualIdEditor";
+import { DetailPage, PageGuide, pageGuides } from "./components/PageLayout";
 
 export function VirtualIds({
   id,
@@ -11,12 +12,14 @@ export function VirtualIds({
   onExpired,
   onSaved,
   revision,
+  onBack,
 }: {
   id?: string;
   api: VirtualIdAPI;
   onExpired: () => void;
   onSaved: () => Promise<boolean>;
   revision: unknown;
+  onBack?: () => void;
 }) {
   const [cards, setCards] = useState<VirtualId[]>();
   const [query, setQuery] = useState("");
@@ -61,8 +64,21 @@ export function VirtualIds({
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
   );
-  return (
+  if (editing) {
+    return (
+      <VirtualIdEditor
+        key={editing.id}
+        card={editing}
+        api={api}
+        onUpdate={update}
+        onClose={() => setEditing(undefined)}
+        onExpired={onExpired}
+      />
+    );
+  }
+  const content = (
     <div className="space-y-4">
+      {!id && <PageGuide guide={pageGuides["Virtual IDs"]} />}
       {!id && (
         <Card className="flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -133,7 +149,7 @@ export function VirtualIds({
           {visible.map((card) => (
             <div key={card.id} className="space-y-2">
               <VirtualIdCard card={card} />
-              <div className="flex justify-end">
+              <div className="flex justify-end px-1">
                 <Button
                   variant="outline"
                   aria-label={"Edit virtual ID for " + card.name}
@@ -146,16 +162,26 @@ export function VirtualIds({
           ))}
         </div>
       )}
-      {editing && (
-        <VirtualIdEditor
-          key={editing.id}
-          card={editing}
-          api={api}
-          onUpdate={update}
-          onClose={() => setEditing(undefined)}
-          onExpired={onExpired}
-        />
-      )}
     </div>
+  );
+  return onBack ? (
+    <DetailPage
+      title="Virtual employee ID"
+      context={id}
+      guide={{
+        description:
+          "Review the digital identification card for this employee.",
+        actions: [
+          "See name, ID, designation and blood group",
+          "Open the editor to upload or replace the employee photo",
+        ],
+      }}
+      backLabel="Back to employee profile"
+      onBack={onBack}
+    >
+      {content}
+    </DetailPage>
+  ) : (
+    content
   );
 }

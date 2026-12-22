@@ -22,7 +22,6 @@ import {
   Plus,
   Eye,
   EyeOff,
-  X,
   Settings,
   Database,
   SunMoon as Theme,
@@ -57,6 +56,12 @@ import {
   minutes,
   type AssistantRequest,
 } from "../shared/domain";
+import {
+  PageGuide,
+  DetailPage,
+  pageGuides,
+  detailGuides,
+} from "./components/PageLayout";
 import "./styles.css";
 const useView = create<{ page: string; go: (page: string) => void }>((set) => ({
   page: "Station",
@@ -154,36 +159,6 @@ function Time() {
       </h1>
       <p>{now.toLocaleDateString("en-IN", { dateStyle: "full" })}</p>
     </>
-  );
-}
-function Dialog({ children, title, close }: any) {
-  const ref = React.useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      aria-label={title}
-      onCancel={(e) => {
-        e.preventDefault();
-        close();
-      }}
-      className="rounded-2xl bg-white dark:bg-slate-900 dark:text-white shadow-xl p-6 w-[500px] max-w-[94vw] backdrop:bg-slate-950/45"
-    >
-      <header className="items-center justify-between mb-5">
-        <h2 className="mb-0 text-xl">{title}</h2>
-        <Button
-          aria-label="Close"
-          variant="ghost"
-          className="px-2"
-          onClick={close}
-        >
-          <X size={20} />
-        </Button>
-      </header>
-      {children}
-    </dialog>
   );
 }
 function PasswordField({ name, label }: { name: string; label: string }) {
@@ -308,10 +283,14 @@ function App() {
     [archived, archive] = useState(false);
   const [search, searchFor] = useState("");
   const [historyQuery, setHistoryQuery] = useState("");
+  const [historyPage, setHistoryPage] = useState(0);
+  const [pageVisit, setPageVisit] = useState(0);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState("");
   const [leaveYear, setLeaveYear] = useState("");
+  const previousScroll = React.useRef(0);
   function open(p: string, v: any = {}) {
     go(p);
+    setPageVisit((previous) => previous + 1);
     archive(false);
     T("Shifts");
     M("");
@@ -324,6 +303,7 @@ function App() {
   const clear = useCallback(() => {
     D({});
     setHistoryQuery("");
+    setHistoryPage(0);
     archive(false);
     T("Shifts");
     searchFor("");
@@ -382,6 +362,11 @@ function App() {
     const id = setTimeout(() => M(""), 6500);
     return () => clearTimeout(id);
   }, [msg]);
+  function finishEdit() {
+    E({});
+    if (edit.kind)
+      requestAnimationFrame(() => window.scrollTo(0, previousScroll.current));
+  }
   const action = (op: string, data = {}) =>
     execute(async () => {
       const result = await invoke(op, data);
@@ -405,7 +390,7 @@ function App() {
         return;
       }
       if (op === "message") {
-        E({});
+        finishEdit();
         return;
       }
       if (
@@ -414,7 +399,7 @@ function App() {
       )
         return;
       if (op === "restore" && !result) return;
-      E({});
+      finishEdit();
       await refresh();
       if (["login", "setup"].includes(op)) go("Attendance");
       else if (op !== "lock")
@@ -428,12 +413,14 @@ function App() {
     });
   const kind = edit.kind;
   function show(kind: string, item: any = {}) {
+    previousScroll.current = window.scrollY;
     M("");
     E({ ...item, kind });
+    window.scrollTo(0, 0);
   }
   const close = () => {
     if (!busy) {
-      E({});
+      finishEdit();
       M("");
     }
   };
@@ -620,6 +607,26 @@ function App() {
     page === "Employees"
       ? roster.find((employee) => employee.id === selectedEmployeeId)
       : undefined;
+  const historyRows =
+    page === "History" && db.audit
+      ? db.audit.filter((a: any) =>
+          [
+            a.id,
+            a.subject,
+            a.day,
+            a.actor,
+            a.method,
+            a.account,
+            a.action,
+            a.reason,
+          ]
+            .join(" ")
+            .toLowerCase()
+            .includes(historyQuery.trim().toLowerCase()),
+        )
+      : [];
+  const historyPages = Math.max(1, Math.ceil(historyRows.length / 50));
+  const currentHistoryPage = Math.min(historyPage, historyPages - 1);
   return (
     <>
       {!admin ? (
@@ -638,16 +645,23 @@ function App() {
               </Button>
             )}
           </header>
-          <Card className="mx-auto max-w-md mt-[10vh] p-8 space-y-6">
+          <Card className="mx-auto max-w-md mt-12 p-7 space-y-5">
             {access ? (
               <>
                 <LockKeyhole className="text-teal-600" size={30} />
                 <h1>{status.setup ? "Set up Clockdesk" : "Admin sign in"}</h1>
-                <p>
-                  {status.setup
-                    ? "Create a password with at least 12 characters. Keep it safe."
-                    : "Sign in to manage attendance on this computer."}
-                </p>
+                <PageGuide
+                  guide={{
+                    description: status.setup
+                      ? "Create an administrator account with a password of at least 12 characters."
+                      : "Sign in to open the office administration workspace.",
+                    actions: [
+                      "Manage employees and schedules",
+                      "Review attendance, leave and payroll",
+                      "Access local backup and history",
+                    ],
+                  }}
+                />
                 <form
                   className="stack"
                   key={String(status.setup)}
@@ -666,11 +680,18 @@ function App() {
               <div className="text-center space-y-5">
                 <Time />
                 <Fingerprint size={82} className="mx-auto text-teal-600" />
-                <p>
-                  {status.demo
-                    ? "Training only. Enter a synthetic ID."
-                    : "Select an action, then scan your finger."}
-                </p>
+                <PageGuide
+                  guide={{
+                    description: status.demo
+                      ? "Training station. Enter your synthetic employee ID and select an action."
+                      : "Select your attendance action and scan your enrolled finger.",
+                    actions: [
+                      "Check in when arriving",
+                      "Record lunch and other breaks",
+                      "Check out before leaving",
+                    ],
+                  }}
+                />
                 {status.demo && (
                   <Input
                     placeholder="Synthetic ID"
@@ -701,27 +722,40 @@ function App() {
         </div>
       ) : (
         <>
-          <aside className="fixed inset-y-0 left-0 w-48 xl:w-56 overflow-y-auto bg-[#102e30] text-white py-7 px-4 flex flex-col gap-8">
+          <aside className="fixed inset-y-0 left-0 w-52 xl:w-60 overflow-y-auto bg-[#102e30] text-white py-5 px-3 flex flex-col gap-5">
             <div className="pl-2">{brand}</div>
-            <nav className="grid gap-1">
+            <nav className="grid gap-1" aria-label="Main navigation">
               {nav.map((p, i) => {
                 const Icon = icons[i];
                 return (
-                  <Button
-                    key={p}
-                    aria-current={page === p ? "page" : undefined}
-                    variant="ghost"
-                    className={
-                      "justify-start gap-3 h-11 px-3 rounded-lg hover:bg-white/10 dark:hover:bg-white/10 " +
-                      (page === p
-                        ? "bg-teal-300/15 text-teal-200"
-                        : "text-slate-200")
-                    }
-                    onClick={() => open(p)}
-                  >
-                    <Icon size={18} />
-                    {names[i]}
-                  </Button>
+                  <React.Fragment key={p}>
+                    {[0, 4, 7, 8].includes(i) && (
+                      <p className="px-3 pt-2 pb-1 text-[10px] uppercase font-semibold tracking-wider text-teal-100/50">
+                        {i === 0
+                          ? "Office"
+                          : i === 4
+                            ? "Attendance"
+                            : i === 7
+                              ? "Finance"
+                              : "Administration"}
+                      </p>
+                    )}
+                    <Button
+                      key={p}
+                      aria-current={page === p ? "page" : undefined}
+                      variant="ghost"
+                      className={
+                        "justify-start gap-3 h-10 px-3 rounded-lg hover:bg-white/10 dark:hover:bg-white/10 " +
+                        (page === p
+                          ? "bg-teal-300/15 text-teal-200"
+                          : "text-slate-200")
+                      }
+                      onClick={() => open(p)}
+                    >
+                      <Icon size={18} />
+                      {names[i]}
+                    </Button>
+                  </React.Fragment>
                 );
               })}
             </nav>
@@ -743,8 +777,8 @@ function App() {
               Lock screen
             </Button>
           </aside>
-          <main className="ml-48 xl:ml-56 p-6 xl:p-9 space-y-5">
-            <header className="items-center flex-nowrap">
+          <main className="ml-52 xl:ml-60 px-6 py-6 xl:px-9 space-y-5 max-w-[1800px]">
+            <header className="items-center flex-wrap justify-between border-b pb-4">
               <div className="mr-auto">
                 <p className="mb-1 text-[13px]">
                   {new Date().toLocaleDateString("en-GB", {
@@ -767,789 +801,834 @@ function App() {
               >
                 <RefreshCw size={17} />
               </Button>
-              {["Attendance", "Employees"].includes(page) &&
-                !selectedEmployee && (
-                  <Button onClick={() => show("employee")}>
-                    <Plus size={17} />
-                    Add employee
-                  </Button>
-                )}
+              {page === "Employees" && !kind && !selectedEmployee && (
+                <Button onClick={() => show("employee")}>
+                  <Plus size={17} />
+                  Add employee
+                </Button>
+              )}
             </header>
-            <BreakWarnings db={db} open={show} />
-            {db.externalStatus === "Unavailable" && (
-              <p role="alert" className="text-amber-700 dark:text-amber-300">
-                External backup unavailable. Reconnect the drive and refresh to
-                retry.
-              </p>
-            )}
-            {db.backup === "Failed" && (
-              <p role="alert" className="text-red-500">
-                Daily backup failed. Save a copy in Settings.
-              </p>
-            )}
-            {["Attendance", "Reports"].includes(page) && (
-              <Attendance
-                key={page}
-                report={page === "Reports"}
-                {...{ db, rows, action, filter, busy }}
-                open={show}
-              />
-            )}
-            {selectedEmployee && (
-              <EmployeeDetails
-                key={selectedEmployee.id}
-                employee={selectedEmployee}
-                data={db}
-                busy={busy}
-                loadAttendance={loadEmployeeAttendance}
-                personalAPI={personalAPI}
-                virtualIdAPI={virtualIdAPI}
-                onVirtualIdSaved={() => execute(refresh)}
-                onSaved={() => void execute(refresh)}
-                onPayroll={() => {
-                  open("Payroll");
-                  setSelectedEmployeeId(selectedEmployee.id);
-                }}
-                onExpired={clear}
-                onBack={() => setSelectedEmployeeId("")}
-                onEdit={() => show("employee", selectedEmployee)}
-                onLeave={(year) => {
-                  open("Leave");
-                  setSelectedEmployeeId(selectedEmployee.id);
-                  setLeaveYear(year);
-                }}
-                onCancel={(booking) => show("cancelLeave", booking)}
-              />
-            )}
-            {page === "Employees" && !selectedEmployee && (
-              <Card>
-                <header className="items-center mb-4">
-                  <Find q={search} set={searchFor} />
-                  <Button
-                    className="ml-auto"
-                    variant={archived ? "ghost" : "outline"}
-                    onClick={() => archive(false)}
-                  >
-                    Active
-                  </Button>
-                  <Button
-                    variant={archived ? "outline" : "ghost"}
-                    onClick={() => archive(true)}
-                  >
-                    Archived
-                  </Button>
-                </header>
-                <Grid
-                  rows={people.map((e) => ({
-                    employee: (
-                      <button
-                        type="button"
-                        className="flex items-center gap-2 text-left rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 hover:underline"
-                        aria-label={
-                          "View details for " + e.name + " (" + e.id + ")"
-                        }
-                        onClick={() => {
-                          setSelectedEmployeeId(e.id);
-                          window.scrollTo(0, 0);
-                        }}
-                      >
-                        <Person x={e} />
-                        <ChevronRight
-                          size={15}
-                          aria-hidden="true"
-                          className="shrink-0 text-teal-600"
-                        />
-                      </button>
-                    ),
-                    shift: e.shift,
-                    joined: pretty(e.joined),
-                    actions: (
-                      <>
-                        <Button
-                          variant="outline"
-                          onClick={() => show("employee", e)}
-                        >
-                          Edit
-                        </Button>{" "}
-                        {e.phone && e.active === 1 && (
-                          <Button
-                            variant="ghost"
-                            onClick={() => show("message", e)}
-                          >
-                            WhatsApp
-                          </Button>
-                        )}{" "}
-                        <Button
-                          variant="ghost"
+            <div key={pageVisit} hidden={!!kind} className="space-y-5">
+              {!selectedEmployee &&
+                !["Payroll", "Leave", "Virtual IDs"].includes(page) &&
+                pageGuides[page] && <PageGuide guide={pageGuides[page]} />}
+              {page === "Attendance" && <BreakWarnings db={db} open={show} />}
+              {db.externalStatus === "Unavailable" && (
+                <p role="alert" className="text-amber-700 dark:text-amber-300">
+                  External backup unavailable. Reconnect the drive and refresh
+                  to retry.
+                </p>
+              )}
+              {db.backup === "Failed" && (
+                <p role="alert" className="text-red-500">
+                  Daily backup failed. Save a copy in Settings.
+                </p>
+              )}
+              {["Attendance", "Reports"].includes(page) && (
+                <Attendance
+                  key={page}
+                  report={page === "Reports"}
+                  {...{ db, rows, action, filter, busy }}
+                  open={show}
+                />
+              )}
+              {selectedEmployee && (
+                <EmployeeDetails
+                  key={selectedEmployee.id}
+                  employee={selectedEmployee}
+                  data={db}
+                  busy={busy}
+                  loadAttendance={loadEmployeeAttendance}
+                  personalAPI={personalAPI}
+                  virtualIdAPI={virtualIdAPI}
+                  onVirtualIdSaved={() => execute(refresh)}
+                  onSaved={() => void execute(refresh)}
+                  onPayroll={() => {
+                    open("Payroll");
+                    setSelectedEmployeeId(selectedEmployee.id);
+                  }}
+                  onExpired={clear}
+                  onBack={() => setSelectedEmployeeId("")}
+                  onEdit={() => show("employee", selectedEmployee)}
+                  onLeave={(year) => {
+                    open("Leave");
+                    setSelectedEmployeeId(selectedEmployee.id);
+                    setLeaveYear(year);
+                  }}
+                  onCancel={(booking) => show("cancelLeave", booking)}
+                  canEnroll={ready}
+                  onEnrollment={() => {
+                    if (
+                      !selectedEmployee.enrolled ||
+                      confirm("Remove fingerprint?")
+                    )
+                      action(selectedEmployee.enrolled ? "remove" : "enroll", {
+                        id: selectedEmployee.id,
+                      });
+                  }}
+                  onArchive={() => {
+                    if (
+                      !selectedEmployee.active ||
+                      confirm(
+                        "Archive " +
+                          selectedEmployee.name +
+                          " and remove any saved fingerprint? Past attendance stays available.",
+                      )
+                    )
+                      action(selectedEmployee.active ? "archive" : "activate", {
+                        id: selectedEmployee.id,
+                      });
+                  }}
+                  onMessage={() => show("message", selectedEmployee)}
+                />
+              )}
+              {page === "Employees" && !selectedEmployee && (
+                <Card>
+                  <header className="items-center mb-4">
+                    <Find q={search} set={searchFor} />
+                    <Button
+                      className="ml-auto"
+                      variant={archived ? "ghost" : "outline"}
+                      onClick={() => archive(false)}
+                    >
+                      Active
+                    </Button>
+                    <Button
+                      variant={archived ? "outline" : "ghost"}
+                      onClick={() => archive(true)}
+                    >
+                      Archived
+                    </Button>
+                  </header>
+                  <Grid
+                    rows={people.map((e) => ({
+                      employee: (
+                        <button
+                          type="button"
+                          className="flex items-center gap-2 text-left rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 hover:underline"
+                          aria-label={
+                            "View details for " + e.name + " (" + e.id + ")"
+                          }
                           onClick={() => {
-                            if (
-                              archived ||
-                              confirm(
-                                "Archive " +
-                                  e.name +
-                                  " and remove any saved fingerprint? Past attendance stays available.",
-                              )
-                            )
-                              action(archived ? "activate" : "archive", {
-                                id: e.id,
-                              });
+                            setSelectedEmployeeId(e.id);
+                            window.scrollTo(0, 0);
                           }}
                         >
-                          {archived ? "Activate" : "Archive"}
-                        </Button>
-                      </>
-                    ),
-                    ...(ready && !archived
-                      ? {
-                          fingerprint: (
-                            <Button
-                              variant="outline"
-                              onClick={() => {
-                                if (
-                                  !e.enrolled ||
-                                  confirm("Remove fingerprint?")
-                                )
-                                  action(e.enrolled ? "remove" : "enroll", {
-                                    id: e.id,
-                                  });
-                              }}
-                            >
-                              {e.enrolled ? "Remove" : "Enroll"}
-                            </Button>
-                          ),
-                        }
-                      : {}),
-                  }))}
-                />
-              </Card>
-            )}
-            {page === "Schedule" && (
-              <Card>
-                <header className="items-center mb-5">
-                  {["Shifts", "Departments", "Holidays"].map((n) => (
-                    <Button
-                      key={n}
-                      variant={tab === n ? "default" : "ghost"}
-                      onClick={() => T(n)}
-                    >
-                      {n}
-                    </Button>
-                  ))}
-                  <Button
-                    className="ml-auto"
-                    variant="outline"
-                    onClick={() => show(tab.slice(0, -1).toLowerCase())}
-                  >
-                    <Plus size={16} />
-                    Add {tab.slice(0, -1).toLowerCase()}
-                  </Button>
-                </header>
-                {tab === "Shifts" ? (
-                  <Grid
-                    rows={db.shifts.map((v: any) => ({
-                      shift: v.name,
-                      hours:
-                        v.start +
-                        " – " +
-                        v.end +
-                        (v.end < v.start ? " · next day" : ""),
-                      "Weekly days off":
-                        weekdays
-                          .filter((_, i) => v.off.includes(String(i)))
-                          .join(", ") || "None",
+                          <Person x={e} />
+                          <ChevronRight
+                            size={15}
+                            aria-hidden="true"
+                            className="shrink-0 text-teal-600"
+                          />
+                        </button>
+                      ),
+                      shift: e.shift,
+                      joined: pretty(e.joined),
+                      fingerprint: (
+                        <span className={"pill " + (e.enrolled ? "Open" : "")}>
+                          {e.enrolled ? "Enrolled" : "Not enrolled"}
+                        </span>
+                      ),
                       actions: (
-                        <>
+                        <div className="flex flex-wrap gap-1.5">
                           <Button
                             variant="outline"
-                            onClick={() => show("shift", v)}
+                            onClick={() => {
+                              setSelectedEmployeeId(e.id);
+                              window.scrollTo(0, 0);
+                            }}
+                          >
+                            Profile
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            onClick={() => show("employee", e)}
                           >
                             Edit
                           </Button>
-                          {v.name !== "Standard" && (
-                            <Button
-                              variant="ghost"
-                              onClick={() =>
-                                confirm("Delete this shift?") &&
-                                action("deleteShift", v)
-                              }
-                            >
-                              Delete
-                            </Button>
-                          )}
-                        </>
+                        </div>
                       ),
                     }))}
                   />
-                ) : tab === "Departments" ? (
-                  <Grid
-                    rows={db.departments.map((d: any) => ({
-                      department: d.name,
-                      employees: db.people.filter(
-                        (e: any) => e.department === d.name,
-                      ).length,
-                      action:
-                        d.name === "General" ? (
-                          "Default"
-                        ) : (
+                </Card>
+              )}
+              {page === "Schedule" && (
+                <Card>
+                  <header className="items-center mb-5">
+                    {["Shifts", "Departments", "Holidays"].map((n) => (
+                      <Button
+                        key={n}
+                        variant={tab === n ? "default" : "ghost"}
+                        onClick={() => T(n)}
+                      >
+                        {n}
+                      </Button>
+                    ))}
+                    <Button
+                      className="ml-auto"
+                      variant="outline"
+                      onClick={() => show(tab.slice(0, -1).toLowerCase())}
+                    >
+                      <Plus size={16} />
+                      Add {tab.slice(0, -1).toLowerCase()}
+                    </Button>
+                  </header>
+                  {tab === "Shifts" ? (
+                    <Grid
+                      rows={db.shifts.map((v: any) => ({
+                        shift: v.name,
+                        hours:
+                          v.start +
+                          " – " +
+                          v.end +
+                          (v.end < v.start ? " · next day" : ""),
+                        "Weekly days off":
+                          weekdays
+                            .filter((_, i) => v.off.includes(String(i)))
+                            .join(", ") || "None",
+                        actions: (
+                          <>
+                            <Button
+                              variant="outline"
+                              onClick={() => show("shift", v)}
+                            >
+                              Edit
+                            </Button>
+                            {v.name !== "Standard" && (
+                              <Button
+                                variant="ghost"
+                                onClick={() =>
+                                  confirm("Delete this shift?") &&
+                                  action("deleteShift", v)
+                                }
+                              >
+                                Delete
+                              </Button>
+                            )}
+                          </>
+                        ),
+                      }))}
+                    />
+                  ) : tab === "Departments" ? (
+                    <Grid
+                      rows={db.departments.map((d: any) => ({
+                        department: d.name,
+                        employees: db.people.filter(
+                          (e: any) => e.department === d.name,
+                        ).length,
+                        action:
+                          d.name === "General" ? (
+                            "Default"
+                          ) : (
+                            <Button
+                              variant="ghost"
+                              onClick={() =>
+                                confirm("Remove this department?") &&
+                                action("deleteDepartment", d)
+                              }
+                            >
+                              Remove
+                            </Button>
+                          ),
+                      }))}
+                    />
+                  ) : db.holidays.length ? (
+                    <Grid
+                      rows={db.holidays.map((v: any) => ({
+                        date: pretty(v.day),
+                        holiday: v.name,
+                        action: (
                           <Button
                             variant="ghost"
                             onClick={() =>
-                              confirm("Remove this department?") &&
-                              action("deleteDepartment", d)
+                              confirm("Remove this holiday?") &&
+                              action("holiday", { day: v.day, name: "" })
                             }
                           >
                             Remove
                           </Button>
                         ),
-                    }))}
-                  />
-                ) : db.holidays.length ? (
-                  <Grid
-                    rows={db.holidays.map((v: any) => ({
-                      date: pretty(v.day),
-                      holiday: v.name,
-                      action: (
-                        <Button
-                          variant="ghost"
-                          onClick={() =>
-                            confirm("Remove this holiday?") &&
-                            action("holiday", { day: v.day, name: "" })
-                          }
-                        >
-                          Remove
-                        </Button>
-                      ),
-                    }))}
-                  />
-                ) : (
-                  <p>
-                    No holidays yet. Add holidays before recording attendance
-                    for those dates.
-                  </p>
-                )}
-              </Card>
-            )}
-            {page === "History" && (
-              <Card>
-                <h2>Attendance and fingerprint history</h2>
-                <p className="mb-4">
-                  Search by employee, event, operator or reason. Operator names
-                  are entered at sign-in. Times use this computer’s local clock.
-                </p>
-                <Input
-                  type="search"
-                  className="mb-4 max-w-md"
-                  placeholder="Search history"
-                  value={historyQuery}
-                  onChange={(e) => setHistoryQuery(e.target.value)}
-                />
-                <div className="overflow-auto max-h-[62vh]">
-                  <Grid
-                    rows={db.audit
-                      .filter((a: any) =>
-                        [
-                          a.id,
-                          a.subject,
-                          a.day,
-                          a.actor,
-                          a.method,
-                          a.account,
-                          a.action,
-                          a.reason,
-                        ]
-                          .join(" ")
-                          .toLowerCase()
-                          .includes(historyQuery.trim().toLowerCase()),
-                      )
-                      .map((a: any) => {
-                        const times = (s: string) => {
-                          const v = JSON.parse(s);
-                          if (v?.started)
-                            return (
-                              v.started.replace("T", " ") +
-                              " – " +
-                              (v.finished?.replace("T", " ") || "Open")
-                            );
-                          if (v?.kind) return v.kind;
-                          if (v?.amount != null) return v.amount + " days";
-                          if (v?.minimum != null)
-                            return (
-                              "Break min " +
-                              v.minimum +
-                              "m · Allowed " +
-                              v.allowance +
-                              "m · Half " +
-                              v.half +
-                              "m · Full " +
-                              v.full +
-                              "m · Grace " +
-                              v.grace +
-                              "m"
-                            );
-                          if (v?.half)
-                            return (
-                              "Half " +
-                              v.half +
-                              "m · Full " +
-                              v.full +
-                              "m · Grace " +
-                              v.grace +
-                              "m"
-                            );
-                          return v
-                            ? v.arrival +
-                                (v.inDate && v.inDate !== v.day
-                                  ? " (+1)"
-                                  : "") +
-                                " – " +
-                                (v.departure || "Open") +
-                                (v.outDate && v.outDate !== v.day
-                                  ? " (+1)"
-                                  : "")
-                            : "—";
-                        };
-                        return {
-                          recorded: (
-                            <>
-                              <b>
-                                {new Date(a.at).toLocaleTimeString("en-GB")}
-                              </b>
-                              <p>
-                                {new Date(a.at).toLocaleDateString("en-GB")}
-                              </p>
-                            </>
-                          ),
-                          event: (
-                            <>
-                              {a.action || "Earlier entry"}
-                              <p>{a.method || "Manual"}</p>
-                            </>
-                          ),
-                          employee: (
-                            <>
-                              {a.subject ||
-                                db.people.find((p: any) => p.id === a.id)
-                                  ?.name ||
-                                "Unknown"}
-                              <p>{a.id}</p>
-                            </>
-                          ),
-                          "Recorded by": (
-                            <>
-                              {a.actor || "Not recorded"}
-                              <p>{a.account || "—"}</p>
-                            </>
-                          ),
-                          reason: (
-                            <div className="whitespace-normal break-words min-w-36 max-w-56">
-                              {a.reason}
-                            </div>
-                          ),
-                          date: pretty(a.day),
-                          before: times(a.previous),
-                          after: times(a.current),
-                        };
-                      })}
-                  />
-                </div>
-              </Card>
-            )}
-            {page === "Virtual IDs" && (
-              <VirtualIds
-                api={virtualIdAPI}
-                onExpired={clear}
-                onSaved={() => execute(refresh)}
-                revision={db}
-              />
-            )}
-            {page === "Payroll" && (
-              <Payroll
-                api={payrollAPI}
-                initialEmployee={selectedEmployeeId}
-                onExpired={clear}
-                onSaved={() => execute(refresh)}
-                revision={db}
-              />
-            )}
-            {page === "Month end" && (
-              <MonthEndReview
-                departments={db.departments}
-                revision={db}
-                busy={busy}
-                loadReview={loadMonthReview}
-                assistant={monthAssistant}
-                onExpired={clear}
-                onExport={(format, scope) =>
-                  action(format, {
-                    day: scope.month + "-01",
-                    department: scope.department,
-                    period: "Monthly",
-                  })
-                }
-                onCorrect={(row) => show("correct", row)}
-                onBreak={(row) => show("lunch", row)}
-                onDraft={(row, issue) => {
-                  const person = roster.find(
-                    (entry) => entry.id === row.id && entry.active,
-                  );
-                  if (person)
-                    show("message", {
-                      ...person,
-                      reminder: { id: row.id, day: row.date, issue },
-                    });
-                  else M("Choose an active employee for a reminder.");
-                }}
-              />
-            )}
-            {page === "Leave" && (
-              <Leave
-                data={db}
-                initialEmployee={selectedEmployeeId}
-                initialYear={leaveYear}
-                busy={busy}
-                loadPreview={loadLeavePreview}
-                onExpired={clear}
-                onProfile={(id) => {
-                  open("Employees");
-                  setSelectedEmployeeId(id);
-                }}
-                onApprove={(request) => action("leave", request)}
-                onAllowance={(request) => action("allowance", request)}
-                onCancel={(booking) => show("cancelLeave", booking)}
-              />
-            )}
-            {page === "Settings" && (
-              <>
-                <Rules {...{ db, action, busy }} />
-                <Card>
-                  <h2>Backup and restore</h2>
-                  <p>
-                    Daily copy · {db.backup}. Clockdesk keeps seven dates on
-                    this computer. Changes are backed up every minute while
-                    running and on normal exit.
-                  </p>
-                  <p className="mt-2 mb-5">
-                    Save a copy after work. Recovery requires the same computer
-                    and user profile.
-                  </p>
-                  <Button onClick={() => action("backup")}>Save backup</Button>
-                  <div className="border-t mt-5 pt-4">
-                    <h2>Automatic external backup</h2>
+                      }))}
+                    />
+                  ) : (
                     <p>
-                      Choose a folder on a USB drive. Clockdesk keeps one
-                      encrypted file per date there and retries every minute
-                      while running. External copies are kept until you remove
-                      them.
+                      No holidays yet. Add holidays before recording attendance
+                      for those dates.
                     </p>
-                    <p className="my-3 break-all text-sm font-medium">
-                      {db.externalStatus === "Unavailable"
-                        ? "Drive or folder unavailable"
-                        : db.externalStatus
-                          ? "Copy saved · " + db.externalStatus
-                          : "No folder selected"}
+                  )}
+                </Card>
+              )}
+              {page === "History" && (
+                <Card>
+                  <h2>Activity records</h2>
+                  <p className="mb-4">
+                    Search by employee, event, operator or reason. Operator
+                    names are entered at sign-in. Times use this computer’s
+                    local clock.
+                  </p>
+                  <Input
+                    type="search"
+                    className="mb-4 max-w-md"
+                    placeholder="Search history"
+                    value={historyQuery}
+                    aria-label="Search history"
+                    onChange={(e) => {
+                      setHistoryQuery(e.target.value);
+                      setHistoryPage(0);
+                    }}
+                  />
+                  <div className="overflow-auto max-h-[62vh]">
+                    <Grid
+                      rows={historyRows
+                        .slice(
+                          currentHistoryPage * 50,
+                          (currentHistoryPage + 1) * 50,
+                        )
+                        .map((a: any) => {
+                          const times = (s: string) => {
+                            const v = JSON.parse(s);
+                            if (v?.started)
+                              return (
+                                v.started.replace("T", " ") +
+                                " – " +
+                                (v.finished?.replace("T", " ") || "Open")
+                              );
+                            if (v?.kind) return v.kind;
+                            if (v?.amount != null) return v.amount + " days";
+                            if (v?.minimum != null)
+                              return (
+                                "Break min " +
+                                v.minimum +
+                                "m · Allowed " +
+                                v.allowance +
+                                "m · Half " +
+                                v.half +
+                                "m · Full " +
+                                v.full +
+                                "m · Grace " +
+                                v.grace +
+                                "m"
+                              );
+                            if (v?.half)
+                              return (
+                                "Half " +
+                                v.half +
+                                "m · Full " +
+                                v.full +
+                                "m · Grace " +
+                                v.grace +
+                                "m"
+                              );
+                            return v
+                              ? v.arrival +
+                                  (v.inDate && v.inDate !== v.day
+                                    ? " (+1)"
+                                    : "") +
+                                  " – " +
+                                  (v.departure || "Open") +
+                                  (v.outDate && v.outDate !== v.day
+                                    ? " (+1)"
+                                    : "")
+                              : "—";
+                          };
+                          return {
+                            recorded: (
+                              <>
+                                <b>
+                                  {new Date(a.at).toLocaleTimeString("en-GB")}
+                                </b>
+                                <p>
+                                  {new Date(a.at).toLocaleDateString("en-GB")}
+                                </p>
+                              </>
+                            ),
+                            event: (
+                              <>
+                                {a.action || "Earlier entry"}
+                                <p>{a.method || "Manual"}</p>
+                              </>
+                            ),
+                            employee: (
+                              <>
+                                {a.subject ||
+                                  db.people.find((p: any) => p.id === a.id)
+                                    ?.name ||
+                                  "Unknown"}
+                                <p>{a.id}</p>
+                              </>
+                            ),
+                            "Recorded by": (
+                              <>
+                                {a.actor || "Not recorded"}
+                                <p>{a.account || "—"}</p>
+                              </>
+                            ),
+                            reason: (
+                              <div className="whitespace-normal break-words min-w-36 max-w-56">
+                                {a.reason}
+                              </div>
+                            ),
+                            date: pretty(a.day),
+                            before: times(a.previous),
+                            after: times(a.current),
+                          };
+                        })}
+                    />
+                  </div>
+                  <footer className="flex items-center justify-between gap-3 border-t mt-4 pt-3">
+                    <p className="text-sm">
+                      {historyRows.length ? currentHistoryPage * 50 + 1 : 0}–
+                      {Math.min(
+                        (currentHistoryPage + 1) * 50,
+                        historyRows.length,
+                      )}{" "}
+                      of {historyRows.length} records
                     </p>
-                    <Button
-                      disabled={busy}
-                      variant="outline"
-                      onClick={() => action("external")}
-                    >
-                      {db.externalStatus
-                        ? "Change folder"
-                        : "Choose external folder"}
+                    <div className="flex gap-2">
+                      <Button
+                        variant="outline"
+                        disabled={currentHistoryPage === 0}
+                        onClick={() => setHistoryPage(currentHistoryPage - 1)}
+                      >
+                        Previous
+                      </Button>
+                      <Button
+                        variant="outline"
+                        disabled={currentHistoryPage + 1 >= historyPages}
+                        onClick={() => setHistoryPage(currentHistoryPage + 1)}
+                      >
+                        Next
+                      </Button>
+                    </div>
+                  </footer>
+                </Card>
+              )}
+              {page === "Virtual IDs" && (
+                <VirtualIds
+                  api={virtualIdAPI}
+                  onExpired={clear}
+                  onSaved={() => execute(refresh)}
+                  revision={db}
+                />
+              )}
+              {page === "Payroll" && (
+                <Payroll
+                  api={payrollAPI}
+                  initialEmployee={selectedEmployeeId}
+                  onProfile={(id) => {
+                    open("Employees");
+                    setSelectedEmployeeId(id);
+                  }}
+                  onExpired={clear}
+                  onSaved={() => execute(refresh)}
+                  revision={db}
+                />
+              )}
+              {page === "Month end" && (
+                <MonthEndReview
+                  departments={db.departments}
+                  revision={db}
+                  busy={busy}
+                  loadReview={loadMonthReview}
+                  assistant={monthAssistant}
+                  onExpired={clear}
+                  onExport={(format, scope) =>
+                    action(format, {
+                      day: scope.month + "-01",
+                      department: scope.department,
+                      period: "Monthly",
+                    })
+                  }
+                  onCorrect={(row) => show("correct", row)}
+                  onBreak={(row) => show("lunch", row)}
+                  onDraft={(row, issue) => {
+                    const person = roster.find(
+                      (entry) => entry.id === row.id && entry.active,
+                    );
+                    if (person)
+                      show("message", {
+                        ...person,
+                        reminder: { id: row.id, day: row.date, issue },
+                      });
+                    else M("Choose an active employee for a reminder.");
+                  }}
+                />
+              )}
+              {page === "Leave" && (
+                <Leave
+                  data={db}
+                  initialEmployee={selectedEmployeeId}
+                  initialYear={leaveYear}
+                  busy={busy}
+                  loadPreview={loadLeavePreview}
+                  onExpired={clear}
+                  onProfile={(id) => {
+                    open("Employees");
+                    setSelectedEmployeeId(id);
+                  }}
+                  onApprove={(request) => action("leave", request)}
+                  onAllowance={(request) => action("allowance", request)}
+                  onCancel={(booking) => show("cancelLeave", booking)}
+                />
+              )}
+              {page === "Settings" && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+                  <div className="lg:col-span-2">
+                    <Rules {...{ db, action, busy }} />
+                  </div>
+                  <Card>
+                    <h2>Backup and restore</h2>
+                    <p>
+                      Daily copy · {db.backup}. Clockdesk keeps seven dates on
+                      this computer. Changes are backed up every minute while
+                      running and on normal exit.
+                    </p>
+                    <p className="mt-2 mb-5">
+                      Save a copy after work. Recovery requires the same
+                      computer and user profile.
+                    </p>
+                    <Button onClick={() => action("backup")}>
+                      Save backup
                     </Button>
-                    {db.externalStatus && (
+                    <div className="border-t mt-5 pt-4">
+                      <h2>Automatic external backup</h2>
+                      <p>
+                        Choose a folder on a USB drive. Clockdesk keeps one
+                        encrypted file per date there and retries every minute
+                        while running. External copies are kept until you remove
+                        them.
+                      </p>
+                      <p className="my-3 break-all text-sm font-medium">
+                        {db.externalStatus === "Unavailable"
+                          ? "Drive or folder unavailable"
+                          : db.externalStatus
+                            ? "Copy saved · " + db.externalStatus
+                            : "No folder selected"}
+                      </p>
                       <Button
                         disabled={busy}
-                        variant="ghost"
-                        onClick={() => {
-                          if (
-                            confirm(
-                              "Stop automatic external backups? Existing copies will be kept.",
-                            )
-                          )
-                            action("disconnect");
-                        }}
+                        variant="outline"
+                        onClick={() => action("external")}
                       >
-                        Stop external backups
+                        {db.externalStatus
+                          ? "Change folder"
+                          : "Choose external folder"}
                       </Button>
+                      {db.externalStatus && (
+                        <Button
+                          disabled={busy}
+                          variant="ghost"
+                          onClick={() => {
+                            if (
+                              confirm(
+                                "Stop automatic external backups? Existing copies will be kept.",
+                              )
+                            )
+                              action("disconnect");
+                          }}
+                        >
+                          Stop external backups
+                        </Button>
+                      )}
+                    </div>
+                  </Card>
+                  <Card>
+                    <h2>Administrator password</h2>
+                    <Button variant="outline" onClick={() => show("password")}>
+                      Change password
+                    </Button>
+                  </Card>
+                  <Card>
+                    <h2>Restore a backup</h2>
+                    <p className="mb-4">
+                      Restoring replaces all records and the administrator
+                      password. You can review the file choice before
+                      confirming.
+                    </p>
+                    <Button variant="outline" onClick={() => action("restore")}>
+                      Choose backup…
+                    </Button>
+                  </Card>
+                </div>
+              )}
+            </div>
+            {kind && (
+              <DetailPage
+                title={title[kind]}
+                context={
+                  kind === "employee"
+                    ? edit.id
+                      ? edit.id + " · " + edit.name
+                      : "New employee"
+                    : undefined
+                }
+                guide={detailGuides[kind]}
+                backLabel={
+                  "Back to " +
+                  (selectedEmployee
+                    ? "employee profile"
+                    : names[nav.indexOf(page)])
+                }
+                onBack={close}
+                busy={busy}
+              >
+                <Card className="max-w-3xl">
+                  <form
+                    className="stack"
+                    onSubmit={
+                      kind === "manual"
+                        ? (e) => {
+                            e.preventDefault();
+                            action("manual", {
+                              id: edit.id,
+                              direction: edit.direction,
+                              expectedDay: edit.date,
+                              reason: String(
+                                new FormData(e.currentTarget).get("reason"),
+                              ).trim(),
+                            });
+                          }
+                        : submit(kind)
+                    }
+                  >
+                    {kind === "cancelLeave" && (
+                      <>
+                        <p>
+                          {edit.id} · {edit.day} · Cancelling paid leave returns
+                          one day to the balance.
+                        </p>
+                        {field("reason", "Reason for cancellation")}
+                      </>
                     )}
-                  </div>
+                    {kind === "lunch" && (
+                      <>
+                        <Person x={edit} />
+                        <BreakEditor edit={edit} />
+                        {field("reason", "Reason for correction")}
+                      </>
+                    )}
+                    {kind === "manual" && (
+                      <>
+                        <Person x={edit} />
+                        {edit.overnight && (
+                          <p>
+                            Night shift · starts {pretty(edit.date)}, ends{" "}
+                            {pretty(offset(edit.date, 1))} at {edit.shiftEnd}
+                          </p>
+                        )}
+                        {edit.holiday && (
+                          <p className="text-amber-700 dark:text-amber-300">
+                            Holiday · {edit.holiday}. All completed work today
+                            counts as overtime.
+                          </p>
+                        )}
+                        <label>
+                          Reason for manual{" "}
+                          {punchLabel(edit.direction).toLowerCase()}
+                          <Input
+                            required
+                            name="reason"
+                            pattern=".*\S.*"
+                            maxLength={80}
+                            title="Enter a reason"
+                            placeholder={
+                              edit.holiday
+                                ? "e.g. Approved holiday shift"
+                                : "e.g. Reader unavailable"
+                            }
+                          />
+                        </label>
+                        <p className="text-xs">
+                          History will include your reason, the time and your
+                          name ({db.operator}).
+                        </p>
+                      </>
+                    )}
+                    {kind === "correct" && (
+                      <>
+                        <Person x={edit} />
+                        {edit.overnight && (
+                          <p>
+                            Night shift · starts {pretty(edit.date)}, ends{" "}
+                            {pretty(offset(edit.date, 1))} at {edit.shiftEnd}
+                          </p>
+                        )}
+                        {edit.holiday && (
+                          <p>
+                            Holiday · {edit.holiday} · Completed hours count as
+                            overtime.
+                          </p>
+                        )}
+                        <p>
+                          {pretty(edit.date)} · Leave check-out blank if still
+                          on site.
+                        </p>
+                        <div className="grid grid-cols-2 gap-3">
+                          {field("arrival", "Check-in", "time", edit.arrival)}
+                          {field(
+                            "departure",
+                            "Check-out",
+                            "time",
+                            edit.departure,
+                            true,
+                          )}
+                        </div>
+                        {edit.overnight && <NightDates edit={edit} />}
+                        {field("reason", "Reason for change")}
+                      </>
+                    )}
+                    {kind === "employee" && (
+                      <>
+                        {field("name", "Full name", "text", edit.name)}
+                        <div className="grid grid-cols-2 gap-3">
+                          <label>
+                            Employee ID
+                            <Input
+                              required
+                              name="id"
+                              readOnly={!!edit.id}
+                              defaultValue={edit.id}
+                              maxLength={32}
+                              pattern={"[A-Za-z0-9_\\x2d]+"}
+                              title="Letters, digits, underscore or hyphen"
+                            />
+                          </label>
+                          {edit.id ? (
+                            <label>
+                              Start date
+                              <Input readOnly value={pretty(edit.joined)} />
+                            </label>
+                          ) : (
+                            field("joined", "Start date", "date", dateKey())
+                          )}
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                          {choose(
+                            "department",
+                            "Department",
+                            db.departments,
+                            edit.department || "General",
+                          )}
+                          {choose(
+                            "shift",
+                            "Shift",
+                            db.shifts,
+                            edit.shift || "Standard",
+                          )}
+                        </div>
+                        {field(
+                          "phone",
+                          "WhatsApp number with country code (optional)",
+                          "tel",
+                          edit.phone,
+                          true,
+                        )}
+                        <p className="text-xs">
+                          Manage departments and shifts in Schedule.
+                        </p>
+                      </>
+                    )}
+                    {kind === "message" && (
+                      <MessageDraft
+                        key={edit.id + (edit.reminder?.day ?? "")}
+                        person={edit}
+                        reminder={edit.reminder}
+                        generate={generateReminder}
+                        copy={(text) => invoke("copyDraft", { text })}
+                        onExpired={clear}
+                      />
+                    )}
+                    {kind === "shift" && (
+                      <>
+                        <label>
+                          Shift name
+                          <Input
+                            required
+                            name="name"
+                            readOnly={!!edit.name}
+                            defaultValue={edit.name}
+                          />
+                        </label>
+                        <ShiftTimes edit={edit} />
+                        <fieldset>
+                          <legend className="font-semibold mb-3">
+                            Weekly days off
+                          </legend>
+                          <div className="flex justify-between">
+                            {weekdays.map((n, i) => (
+                              <label className="items-center gap-2" key={n}>
+                                <input
+                                  type="checkbox"
+                                  className="size-5 accent-teal-700"
+                                  name="off"
+                                  value={i}
+                                  defaultChecked={(edit.off ?? "0").includes(
+                                    String(i),
+                                  )}
+                                />
+                                {n}
+                              </label>
+                            ))}
+                          </div>
+                        </fieldset>
+                      </>
+                    )}
+                    {kind === "holiday" && (
+                      <>
+                        {field("name", "Holiday name")}
+                        {field("day", "Date", "date")}
+                      </>
+                    )}
+                    {kind === "department" && field("name", "Department name")}
+                    {kind === "password" && (
+                      <>
+                        {field("current", "Current password", "password")}
+                        {field(
+                          "password",
+                          "New password · 12 characters or more",
+                          "password",
+                        )}
+                        {field("confirm", "Repeat new password", "password")}
+                      </>
+                    )}
+                    {notification && (
+                      <p
+                        role="alert"
+                        className="text-amber-700 dark:text-amber-300"
+                      >
+                        {notification}
+                      </p>
+                    )}
+                    <footer className="flex justify-end gap-2 border-t pt-4 mt-2">
+                      <Button type="button" variant="ghost" onClick={close}>
+                        Cancel
+                      </Button>
+                      <Button
+                        disabled={busy || (kind === "message" && !edit.phone)}
+                      >
+                        {kind === "manual"
+                          ? "Confirm " +
+                            punchLabel(edit.direction)
+                              .toLowerCase()
+                              .replace("check ", "check-")
+                          : kind === "message"
+                            ? "Open WhatsApp"
+                            : kind === "password"
+                              ? "Save and lock"
+                              : kind === "correct"
+                                ? "Save correction"
+                                : kind === "cancelLeave"
+                                  ? "Confirm cancellation"
+                                  : edit.id || edit.name
+                                    ? "Save changes"
+                                    : title[kind]}
+                      </Button>
+                    </footer>
+                  </form>
                 </Card>
-                <Card>
-                  <h2>Administrator password</h2>
-                  <Button variant="outline" onClick={() => show("password")}>
-                    Change password
-                  </Button>
-                </Card>
-                <Card>
-                  <h2>Restore a backup</h2>
-                  <p className="mb-4">
-                    Restoring replaces all records and the administrator
-                    password. You can review the file choice before confirming.
-                  </p>
-                  <Button variant="outline" onClick={() => action("restore")}>
-                    Choose backup…
-                  </Button>
-                </Card>
-              </>
+              </DetailPage>
             )}
           </main>
-          {kind && (
-            <Dialog close={close} title={title[kind]}>
-              <form
-                className="stack"
-                onSubmit={
-                  kind === "manual"
-                    ? (e) => {
-                        e.preventDefault();
-                        action("manual", {
-                          id: edit.id,
-                          direction: edit.direction,
-                          expectedDay: edit.date,
-                          reason: String(
-                            new FormData(e.currentTarget).get("reason"),
-                          ).trim(),
-                        });
-                      }
-                    : submit(kind)
-                }
-              >
-                {kind === "cancelLeave" && (
-                  <>
-                    <p>
-                      {edit.id} · {edit.day} · Cancelling paid leave returns one
-                      day to the balance.
-                    </p>
-                    {field("reason", "Reason for cancellation")}
-                  </>
-                )}
-                {kind === "lunch" && (
-                  <>
-                    <Person x={edit} />
-                    <BreakEditor edit={edit} />
-                    {field("reason", "Reason for correction")}
-                  </>
-                )}
-                {kind === "manual" && (
-                  <>
-                    <Person x={edit} />
-                    {edit.overnight && (
-                      <p>
-                        Night shift · starts {pretty(edit.date)}, ends{" "}
-                        {pretty(offset(edit.date, 1))} at {edit.shiftEnd}
-                      </p>
-                    )}
-                    {edit.holiday && (
-                      <p className="text-amber-700 dark:text-amber-300">
-                        Holiday · {edit.holiday}. All completed work today
-                        counts as overtime.
-                      </p>
-                    )}
-                    <label>
-                      Reason for manual{" "}
-                      {punchLabel(edit.direction).toLowerCase()}
-                      <Input
-                        required
-                        name="reason"
-                        pattern=".*\S.*"
-                        maxLength={80}
-                        title="Enter a reason"
-                        placeholder={
-                          edit.holiday
-                            ? "e.g. Approved holiday shift"
-                            : "e.g. Reader unavailable"
-                        }
-                      />
-                    </label>
-                    <p className="text-xs">
-                      History will include your reason, the time and your name (
-                      {db.operator}).
-                    </p>
-                  </>
-                )}
-                {kind === "correct" && (
-                  <>
-                    <Person x={edit} />
-                    {edit.overnight && (
-                      <p>
-                        Night shift · starts {pretty(edit.date)}, ends{" "}
-                        {pretty(offset(edit.date, 1))} at {edit.shiftEnd}
-                      </p>
-                    )}
-                    {edit.holiday && (
-                      <p>
-                        Holiday · {edit.holiday} · Completed hours count as
-                        overtime.
-                      </p>
-                    )}
-                    <p>
-                      {pretty(edit.date)} · Leave check-out blank if still on
-                      site.
-                    </p>
-                    <div className="grid grid-cols-2 gap-3">
-                      {field("arrival", "Check-in", "time", edit.arrival)}
-                      {field(
-                        "departure",
-                        "Check-out",
-                        "time",
-                        edit.departure,
-                        true,
-                      )}
-                    </div>
-                    {edit.overnight && <NightDates edit={edit} />}
-                    {field("reason", "Reason for change")}
-                  </>
-                )}
-                {kind === "employee" && (
-                  <>
-                    {field("name", "Full name", "text", edit.name)}
-                    <div className="grid grid-cols-2 gap-3">
-                      <label>
-                        Employee ID
-                        <Input
-                          required
-                          name="id"
-                          readOnly={!!edit.id}
-                          defaultValue={edit.id}
-                          maxLength={32}
-                          pattern={"[A-Za-z0-9_\\x2d]+"}
-                          title="Letters, digits, underscore or hyphen"
-                        />
-                      </label>
-                      {edit.id ? (
-                        <label>
-                          Start date
-                          <Input readOnly value={pretty(edit.joined)} />
-                        </label>
-                      ) : (
-                        field("joined", "Start date", "date", dateKey())
-                      )}
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      {choose(
-                        "department",
-                        "Department",
-                        db.departments,
-                        edit.department || "General",
-                      )}
-                      {choose(
-                        "shift",
-                        "Shift",
-                        db.shifts,
-                        edit.shift || "Standard",
-                      )}
-                    </div>
-                    {field(
-                      "phone",
-                      "WhatsApp number with country code (optional)",
-                      "tel",
-                      edit.phone,
-                      true,
-                    )}
-                    <p className="text-xs">
-                      Manage departments and shifts in Schedule.
-                    </p>
-                  </>
-                )}
-                {kind === "message" && (
-                  <MessageDraft
-                    key={edit.id + (edit.reminder?.day ?? "")}
-                    person={edit}
-                    reminder={edit.reminder}
-                    generate={generateReminder}
-                    copy={(text) => invoke("copyDraft", { text })}
-                    onExpired={clear}
-                  />
-                )}
-                {kind === "shift" && (
-                  <>
-                    <label>
-                      Shift name
-                      <Input
-                        required
-                        name="name"
-                        readOnly={!!edit.name}
-                        defaultValue={edit.name}
-                      />
-                    </label>
-                    <ShiftTimes edit={edit} />
-                    <fieldset>
-                      <legend className="font-semibold mb-3">
-                        Weekly days off
-                      </legend>
-                      <div className="flex justify-between">
-                        {weekdays.map((n, i) => (
-                          <label className="items-center gap-2" key={n}>
-                            <input
-                              type="checkbox"
-                              className="size-5 accent-teal-700"
-                              name="off"
-                              value={i}
-                              defaultChecked={(edit.off ?? "0").includes(
-                                String(i),
-                              )}
-                            />
-                            {n}
-                          </label>
-                        ))}
-                      </div>
-                    </fieldset>
-                  </>
-                )}
-                {kind === "holiday" && (
-                  <>
-                    {field("name", "Holiday name")}
-                    {field("day", "Date", "date")}
-                  </>
-                )}
-                {kind === "department" && field("name", "Department name")}
-                {kind === "password" && (
-                  <>
-                    {field("current", "Current password", "password")}
-                    {field(
-                      "password",
-                      "New password · 12 characters or more",
-                      "password",
-                    )}
-                    {field("confirm", "Repeat new password", "password")}
-                  </>
-                )}
-                {notification && (
-                  <p
-                    role="alert"
-                    className="text-amber-700 dark:text-amber-300"
-                  >
-                    {notification}
-                  </p>
-                )}
-                <footer className="flex justify-end gap-2 border-t pt-4 mt-2">
-                  <Button type="button" variant="ghost" onClick={close}>
-                    Cancel
-                  </Button>
-                  <Button
-                    disabled={busy || (kind === "message" && !edit.phone)}
-                  >
-                    {kind === "manual"
-                      ? "Confirm " +
-                        punchLabel(edit.direction)
-                          .toLowerCase()
-                          .replace("check ", "check-")
-                      : kind === "message"
-                        ? "Open WhatsApp"
-                        : kind === "password"
-                          ? "Save and lock"
-                          : kind === "correct"
-                            ? "Save correction"
-                            : kind === "cancelLeave"
-                              ? "Confirm cancellation"
-                              : edit.id || edit.name
-                                ? "Save changes"
-                                : title[kind]}
-                  </Button>
-                </footer>
-              </form>
-            </Dialog>
-          )}
         </>
       )}
       {notification && !kind && (

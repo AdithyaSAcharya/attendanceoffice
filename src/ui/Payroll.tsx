@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import { Plus, Download, LockKeyhole, FileText } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Plus, Download, LockKeyhole, FileText, Layers } from "lucide-react";
+import { PageGuide, DetailPage, pageGuides } from "./components/PageLayout";
 import { dateKey } from "../shared/domain";
 import {
   payBases,
@@ -29,19 +30,22 @@ export type PayrollAPI = {
 export function Payroll({
   api,
   initialEmployee,
+  onProfile,
   onExpired,
   onSaved,
   revision,
 }: {
   api: PayrollAPI;
   initialEmployee: string;
+  onProfile: (id: string) => void;
   onExpired: () => void;
   onSaved: () => Promise<boolean>;
   revision: unknown;
 }) {
   const [month, setMonth] = useState(dateKey().slice(0, 7));
   const [employeeId, selectEmployee] = useState(initialEmployee);
-  const employeeDetails = useRef<HTMLDivElement>(null);
+  const [showGrades, setShowGrades] = useState(false);
+  const [query, setQuery] = useState("");
   const [edit, setEdit] = useState<string | null>(null);
   const [result, setResult] = useState<{
     month: string;
@@ -108,10 +112,6 @@ export function Payroll({
     setEdit(grade);
   }
   const employee = data?.employees.find((item) => item.id === employeeId);
-  useEffect(() => {
-    if (employee?.id)
-      employeeDetails.current?.scrollIntoView({ block: "start" });
-  }, [employee?.id, month]);
   const currentMonth = dateKey().slice(0, 7);
   const approved = !!data?.approval;
   const eligible =
@@ -162,8 +162,248 @@ export function Payroll({
     !negative;
   const exportSlip = (id: string) =>
     save(() => api.slip(month, id), "Salary slip saved.", true, false);
+  const monthPicker = (
+    <label>
+      Payroll month
+      <Input
+        type="month"
+        min="2000-01"
+        max="2099-12"
+        disabled={busy}
+        value={month}
+        onChange={(event) => {
+          if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(event.target.value)) return;
+          setMonth(event.target.value);
+          setEdit(null);
+          setFeedback("");
+        }}
+      />
+    </label>
+  );
+  const employeePicker = data ? (
+    <NativeSelect
+      aria-label="Select payroll employee"
+      value={employeeId}
+      disabled={busy}
+      onChange={(event) => selectEmployee(event.target.value)}
+    >
+      <option value="">Choose employee</option>
+      {data.employees.map((item) => (
+        <option key={item.id} value={item.id}>
+          {item.name} ({item.id}){item.active ? "" : " · Archived"}
+        </option>
+      ))}
+    </NativeSelect>
+  ) : null;
+  const messages = (
+    <>
+      {error && (
+        <Card role="alert" className="text-red-600">
+          {error}
+        </Card>
+      )}
+      {feedback && (
+        <p role="status" className="text-teal-700 dark:text-teal-300">
+          {feedback}
+        </p>
+      )}
+    </>
+  );
+  if (data && edit !== null && !approved)
+    return (
+      <SalaryPlanForm
+        key={month + ":" + edit}
+        plan={data.plans.find((item) => item.grade === edit)}
+        month={month}
+        busy={busy}
+        existingGrades={data.plans.map((plan) => plan.grade)}
+        saveError={error}
+        onCancel={() => {
+          setError("");
+          setEdit(null);
+        }}
+        onSave={async (plan) => {
+          const done = await save(() => api.plan(plan));
+          if (done) setEdit(null);
+          return done;
+        }}
+      />
+    );
+  if (data && showGrades)
+    return (
+      <DetailPage
+        title={approved ? "Approved salary grades" : "Salary grades"}
+        context={month}
+        guide={{
+          description:
+            "Manage the reusable salary structure for employee designations.",
+          actions: [
+            "Review base salary and attendance calculation methods",
+            "Create or revise a grade from the selected month",
+            "View the locked grade versions for approved payroll",
+          ],
+        }}
+        backLabel="Back to payroll"
+        onBack={() => {
+          setShowGrades(false);
+          setError("");
+          setFeedback("");
+        }}
+        busy={busy}
+        wide
+      >
+        {messages}
+        <Card className="space-y-3">
+          <header className="items-center justify-between">
+            <div>
+              <h2>Salary grades</h2>
+              <p>
+                {approved
+                  ? "Salary grades captured at approval."
+                  : "Set reusable base pay and rules for any designation."}
+              </p>
+            </div>
+            {!approved && (
+              <Button onClick={() => openEditor("")} disabled={busy}>
+                <Plus size={16} /> Add grade
+              </Button>
+            )}
+          </header>
+          {data.plans.length ? (
+            <table className="w-full">
+              <thead>
+                <tr>
+                  <th>Grade</th>
+                  <th>Basis</th>
+                  <th>Rate</th>
+                  <th>Rules</th>
+                  <th>Effective</th>
+                  {!approved && <th>Action</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {data.plans.map((plan) => (
+                  <tr key={plan.grade}>
+                    <td className="font-medium">{plan.grade}</td>
+                    <td>{payBases[plan.basis]}</td>
+                    <td>{currency(plan.rate)}</td>
+                    <td>{plan.components.length}</td>
+                    <td>{plan.effective}</td>
+                    {!approved && (
+                      <td>
+                        <Button
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => openEditor(plan.grade)}
+                          aria-label={"Edit grade " + plan.grade}
+                        >
+                          Edit
+                        </Button>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p>Create a grade to begin assigning salary.</p>
+          )}
+        </Card>
+      </DetailPage>
+    );
+  if (data && employee)
+    return (
+      <DetailPage
+        key={employee.id}
+        title="Employee salary details"
+        context={employee.name + " · " + employee.id}
+        guide={{
+          description:
+            "Review the selected employee’s salary and monthly breakdown.",
+          actions: approved
+            ? [
+                "Review locked earnings and deductions",
+                "Record or correct the payment status",
+                "Download an approved salary slip",
+              ]
+            : [
+                "Assign a salary grade or individual rate",
+                "Review attendance inputs and monthly adjustments",
+                "Download a provisional salary slip",
+              ],
+        }}
+        backLabel="Back to payroll"
+        onBack={() => {
+          selectEmployee("");
+          setError("");
+          setFeedback("");
+        }}
+        busy={busy}
+        wide
+      >
+        <Card className="flex flex-wrap items-end gap-4">
+          {monthPicker}
+          <label>Employee{employeePicker}</label>
+          <div className="ml-auto flex flex-wrap gap-2">
+            <Button
+              variant="ghost"
+              disabled={busy}
+              onClick={() => onProfile(employee.id)}
+            >
+              Employee profile
+            </Button>
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => setShowGrades(true)}
+            >
+              <Layers size={16} />{" "}
+              {approved ? "View approved grades" : "Manage salary grades"}
+            </Button>
+            {!approved && (
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => openEditor("")}
+              >
+                <Plus size={16} /> Add grade
+              </Button>
+            )}
+          </div>
+        </Card>
+        {messages}
+        <SalaryEmployee
+          key={
+            month +
+            employee.id +
+            JSON.stringify(employee.assignment) +
+            JSON.stringify(employee.adjustment) +
+            JSON.stringify(employee.payment) +
+            approved
+          }
+          employee={employee}
+          plans={data.plans}
+          month={month}
+          busy={busy}
+          locked={approved}
+          onSlip={() => exportSlip(employee.id)}
+          recordPayment={(value) =>
+            save(() => api.recordPayment(value), "Payment recorded.")
+          }
+          clearPayment={(reason) =>
+            save(
+              () => api.clearPayment(month, employee.id, reason),
+              "Payment marked unpaid.",
+            )
+          }
+          assign={(value) => save(() => api.assign(value))}
+          adjust={(value) => save(() => api.adjust(value))}
+        />
+      </DetailPage>
+    );
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
+      <PageGuide guide={pageGuides.Payroll} />
       <Card className="space-y-3">
         <header className="items-center justify-between">
           <div>
@@ -178,41 +418,33 @@ export function Payroll({
                     : "Historical attendance calculation"}
             </p>
           </div>
-          <label>
-            Payroll month
-            <Input
-              type="month"
-              min="2000-01"
-              max="2099-12"
-              disabled={busy}
-              value={month}
-              onChange={(event) => {
-                if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(event.target.value))
-                  return;
-                setMonth(event.target.value);
-                setEdit(null);
-                setFeedback("");
-              }}
-            />
-          </label>
+          {monthPicker}
         </header>
         {data && (
-          <div className="flex flex-wrap gap-6">
-            <span>
-              <strong>{data.plans.length}</strong> salary grades
-            </span>
-            <span>
-              <strong>{assigned.length}</strong> employees with payroll
-            </span>
-            <span>
-              Gross payroll <strong>{currency(totals.gross)}</strong>
-            </span>
-            <span>
-              Deductions <strong>{currency(totals.deductions)}</strong>
-            </span>
-            <span>
-              Net payroll <strong>{currency(totals.net)}</strong>
-            </span>
+          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+            {(
+              [
+                ["Employees", String(assigned.length)],
+                ["Gross payroll", currency(totals.gross)],
+                ["Deductions", currency(totals.deductions)],
+                ["Net payroll", currency(totals.net)],
+              ] as const
+            ).map(([label, value]) => (
+              <div
+                key={label}
+                className={
+                  "rounded-lg border p-3 " +
+                  (label === "Net payroll"
+                    ? "bg-teal-50 dark:bg-teal-950 border-teal-200 dark:border-teal-800"
+                    : "bg-slate-50 dark:bg-slate-950")
+                }
+              >
+                <p className="text-xs mb-1">{label}</p>
+                <strong className="text-lg font-semibold tabular-nums">
+                  {value}
+                </strong>
+              </div>
+            ))}
           </div>
         )}
         {data && (
@@ -236,6 +468,23 @@ export function Payroll({
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => setShowGrades(true)}
+                >
+                  <Layers size={16} />{" "}
+                  {approved ? "View approved grades" : "Manage salary grades"}
+                </Button>
+                {!approved && (
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => openEditor("")}
+                  >
+                    <Plus size={16} /> Add grade
+                  </Button>
+                )}
                 <Button
                   variant="outline"
                   disabled={busy}
@@ -347,81 +596,6 @@ export function Payroll({
           <Card className="space-y-3">
             <header className="items-center justify-between">
               <div>
-                <h2>Salary grades</h2>
-                <p>
-                  {approved
-                    ? "Salary grades captured at approval."
-                    : "Set reusable base pay and rules for any designation."}
-                </p>
-              </div>
-              {!approved && (
-                <Button onClick={() => openEditor("")} disabled={busy}>
-                  <Plus size={16} /> Add grade
-                </Button>
-              )}
-            </header>
-            {data.plans.length ? (
-              <table className="w-full">
-                <thead>
-                  <tr>
-                    <th>Grade</th>
-                    <th>Basis</th>
-                    <th>Rate</th>
-                    <th>Rules</th>
-                    <th>Effective</th>
-                    {!approved && <th>Action</th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.plans.map((plan) => (
-                    <tr key={plan.grade}>
-                      <td className="font-medium">{plan.grade}</td>
-                      <td>{payBases[plan.basis]}</td>
-                      <td>{currency(plan.rate)}</td>
-                      <td>{plan.components.length}</td>
-                      <td>{plan.effective}</td>
-                      {!approved && (
-                        <td>
-                          <Button
-                            variant="outline"
-                            disabled={busy}
-                            onClick={() => openEditor(plan.grade)}
-                            aria-label={"Edit grade " + plan.grade}
-                          >
-                            Edit
-                          </Button>
-                        </td>
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <p>Create a grade to begin assigning salary.</p>
-            )}
-          </Card>
-          {edit !== null && !approved && (
-            <SalaryPlanForm
-              key={month + ":" + edit}
-              plan={data.plans.find((item) => item.grade === edit)}
-              month={month}
-              busy={busy}
-              existingGrades={data.plans.map((plan) => plan.grade)}
-              saveError={error}
-              onCancel={() => {
-                setError("");
-                setEdit(null);
-              }}
-              onSave={async (plan) => {
-                const done = await save(() => api.plan(plan));
-                if (done) setEdit(null);
-                return done;
-              }}
-            />
-          )}
-          <Card className="space-y-3">
-            <header className="items-center justify-between">
-              <div>
                 <h2>Employee payroll</h2>
                 <p>
                   {approved
@@ -429,19 +603,17 @@ export function Payroll({
                     : "Assign a grade, review salary, and add individual adjustments."}
                 </p>
               </div>
-              <NativeSelect
-                aria-label="Select payroll employee"
-                value={employeeId}
-                disabled={busy}
-                onChange={(event) => selectEmployee(event.target.value)}
-              >
-                <option value="">Choose employee</option>
-                {data.employees.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name} ({item.id}){item.active ? "" : " · Archived"}
-                  </option>
-                ))}
-              </NativeSelect>
+              <div className="flex flex-wrap gap-2 items-end">
+                <Input
+                  type="search"
+                  aria-label="Search payroll employees"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="Name or employee ID"
+                  className="w-52"
+                />
+                {employeePicker}
+              </div>
             </header>
             {!employee && (
               <table className="w-full">
@@ -457,95 +629,78 @@ export function Payroll({
                   </tr>
                 </thead>
                 <tbody>
-                  {eligible.map((item) => (
-                    <tr key={item.id}>
-                      <td>
-                        <Button
-                          className="px-0"
-                          variant="ghost"
-                          onClick={() => selectEmployee(item.id)}
-                        >
-                          {item.name}
-                        </Button>
-                      </td>
-                      <td>{item.assignment?.grade ?? "Unassigned"}</td>
-                      <td>
-                        {item.calculation
-                          ? currency(item.calculation.gross)
-                          : "—"}
-                      </td>
-                      <td>
-                        {item.calculation
-                          ? currency(item.calculation.deductions)
-                          : "—"}
-                      </td>
-                      <td
-                        className={
-                          item.calculation && item.calculation.net < 0
-                            ? "font-medium text-red-600"
-                            : undefined
-                        }
-                      >
-                        {item.calculation
-                          ? currency(item.calculation.net)
-                          : "—"}
-                      </td>
-                      <td>
-                        <span
-                          className={"pill " + (item.payment ? "Open" : "")}
-                        >
-                          {paymentStatus(item, approved)}
-                        </span>
-                      </td>
-                      <td>
-                        {item.calculation && (
+                  {eligible
+                    .filter((item) =>
+                      [
+                        item.name,
+                        item.id,
+                        item.department,
+                        item.assignment?.grade ?? "",
+                      ]
+                        .join(" ")
+                        .toLowerCase()
+                        .includes(query.trim().toLowerCase()),
+                    )
+                    .map((item) => (
+                      <tr key={item.id}>
+                        <td>
                           <Button
-                            variant="outline"
-                            disabled={busy}
-                            onClick={() => void exportSlip(item.id)}
-                            aria-label={"Download salary slip for " + item.name}
+                            className="px-0"
+                            variant="ghost"
+                            onClick={() => selectEmployee(item.id)}
                           >
-                            <FileText size={15} /> PDF
+                            {item.name}
                           </Button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td>{item.assignment?.grade ?? "Unassigned"}</td>
+                        <td>
+                          {item.calculation
+                            ? currency(item.calculation.gross)
+                            : "—"}
+                        </td>
+                        <td>
+                          {item.calculation
+                            ? currency(item.calculation.deductions)
+                            : "—"}
+                        </td>
+                        <td
+                          className={
+                            item.calculation && item.calculation.net < 0
+                              ? "font-medium text-red-600"
+                              : undefined
+                          }
+                        >
+                          {item.calculation
+                            ? currency(item.calculation.net)
+                            : "—"}
+                        </td>
+                        <td>
+                          <span
+                            className={"pill " + (item.payment ? "Open" : "")}
+                          >
+                            {paymentStatus(item, approved)}
+                          </span>
+                        </td>
+                        <td>
+                          {item.calculation && (
+                            <Button
+                              variant="outline"
+                              disabled={busy}
+                              onClick={() => void exportSlip(item.id)}
+                              aria-label={
+                                "Download salary slip for " + item.name
+                              }
+                            >
+                              <FileText size={15} /> PDF
+                            </Button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
                 </tbody>
               </table>
             )}
           </Card>
-          {employee && (
-            <div ref={employeeDetails} className="scroll-mt-4">
-              <SalaryEmployee
-                key={
-                  month +
-                  employee.id +
-                  JSON.stringify(employee.assignment) +
-                  JSON.stringify(employee.adjustment) +
-                  JSON.stringify(employee.payment) +
-                  approved
-                }
-                employee={employee}
-                plans={data.plans}
-                month={month}
-                busy={busy}
-                locked={approved}
-                onSlip={() => exportSlip(employee.id)}
-                recordPayment={(value) =>
-                  save(() => api.recordPayment(value), "Payment recorded.")
-                }
-                clearPayment={(reason) =>
-                  save(
-                    () => api.clearPayment(month, employee.id, reason),
-                    "Payment marked unpaid.",
-                  )
-                }
-                assign={(value) => save(() => api.assign(value))}
-                adjust={(value) => save(() => api.adjust(value))}
-              />
-            </div>
-          )}
         </>
       )}
     </div>

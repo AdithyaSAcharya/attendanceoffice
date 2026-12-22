@@ -3,7 +3,7 @@
 @tailwind utilities;
 @layer base {
   body {
-    @apply bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 text-sm;
+    @apply bg-[#f4f7f8] text-slate-900 dark:bg-slate-950 dark:text-slate-100 text-sm;
     font-family: "Segoe UI", sans-serif;
   }
   * {
@@ -13,18 +13,20 @@
     color-scheme: dark;
   }
   h1 {
-    @apply text-3xl font-semibold tracking-tight;
+    @apply text-[28px] leading-tight font-semibold tracking-tight;
   }
   h2 {
-    @apply font-semibold text-lg mb-3;
+    @apply font-semibold text-lg tracking-tight mb-3;
   }
   p {
     @apply text-slate-500 dark:text-slate-400;
   }
   label {
-    @apply flex flex-col gap-1 text-xs font-medium;
+    @apply flex flex-col gap-1.5 text-[13px] font-medium;
   }
-  form,
+  form {
+    @apply block;
+  }
   header,
   nav {
     @apply flex gap-3 flex-wrap items-end;
@@ -42,20 +44,26 @@
     font-family: Inter, "Segoe UI", Arial, sans-serif;
   }
   th {
-    @apply bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold;
+    @apply bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 font-semibold;
   }
   th:first-child,
   td:first-child {
     @apply pl-5;
   }
   td {
-    @apply tabular-nums text-[13px];
+    @apply tabular-nums text-[13px] align-middle;
   }
   tbody tr:hover {
     @apply bg-slate-50 dark:bg-slate-800/60;
   }
   select {
-    @apply max-w-56;
+    @apply max-w-64;
+  }
+  button {
+    @apply transition-colors;
+  }
+  [hidden] {
+    display: none !important;
   }
 }
 @layer components {

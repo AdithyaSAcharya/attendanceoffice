@@ -170,7 +170,7 @@ async function call(op, x = {}) {
     await t.fill("[name=reason]", "Approved office duty");
     await snap("Manual-reason");
     await click("Confirm check-in");
-    await t.locator("dialog").waitFor({ state: "hidden" });
+    await t.locator("[data-detail-page]").waitFor({ state: "hidden" });
     if (!(await call("review")).today.find((x) => x.id === "T103").arrival)
       throw Error("manual failed");
     await t
@@ -189,11 +189,11 @@ async function call(op, x = {}) {
       await row.getByRole("button", { name: label, exact: true }).click();
       await t.fill("[name=reason]", "Testing repeated breaks");
       await click("Confirm " + label.toLowerCase());
-      await t.locator("dialog").waitFor({ state: "hidden" });
+      await t.locator("[data-detail-page]").waitFor({ state: "hidden" });
     }
     await row.getByText("2 breaks", { exact: false }).waitFor();
     await row.getByRole("button", { name: "Breaks", exact: true }).click();
-    if ((await t.locator("dialog select option").count()) !== 3)
+    if ((await t.locator("[data-detail-page] select option").count()) !== 3)
       throw Error("Missing break choices");
     await snap("Break-editor");
     await click("Cancel");
@@ -222,13 +222,15 @@ async function call(op, x = {}) {
       await t.fill("[name=finished]", prior + "T13:15");
       await t.fill("[name=reason]", "Test corrected return");
       await click("Save changes");
-      await t.locator("dialog").waitFor({ state: "hidden" });
+      await t.locator("[data-detail-page]").waitFor({ state: "hidden" });
       if ((await call("review")).openBreaks.length)
         throw Error("Unresolved break");
     }
     await click("Employees");
     await click("View details for Asha Rao (T101)");
     await t.getByRole("heading", { name: "Employee details" }).waitFor();
+    await snap("Employee-profile");
+    await click("Attendance");
     const attendance = t.getByRole("table", { name: "Daily attendance" });
     const todayRow = attendance.locator('tr[data-date="' + day + '"]');
     await todayRow.getByRole("cell", { name: "08:55", exact: true }).waitFor();
@@ -242,6 +244,7 @@ async function call(op, x = {}) {
       await todayRow.waitFor();
     }
     await snap("Employee-details");
+    await click("Back to employee profile");
     await click("Personal details");
     await click("Edit details");
     await t.getByLabel("Aadhaar number or last four digits").fill("0000");
@@ -250,6 +253,7 @@ async function call(op, x = {}) {
     await click("Save details");
     await t.getByText("•••• 2345", { exact: true }).waitFor();
     await snap("Personal-details");
+    await click("Back to employee profile");
     await click("Virtual ID");
     await t.getByRole("article", { name: "Virtual ID for Asha Rao" }).waitFor();
     await t
@@ -272,17 +276,15 @@ async function call(op, x = {}) {
     await click("Employees");
     await click("View details for Asha Rao (T101)");
     await click("Salary & payroll");
-    await t.getByRole("heading", { name: "Monthly payroll" }).waitFor();
+    await t.getByRole("heading", { name: "Employee salary details" }).waitFor();
     await click("Add grade");
-    const gradeEditor = t.getByRole("dialog", { name: "Create salary grade" });
+    const gradeEditor = t.getByRole("region", { name: "Create salary grade" });
     await gradeEditor.waitFor({ state: "visible" });
-    const editorBox = await gradeEditor.boundingBox();
-    if (
-      !editorBox ||
-      editorBox.y < 0 ||
-      editorBox.y + editorBox.height > t.viewportSize().height
-    )
-      throw Error("Salary grade editor is outside the viewport");
+    if (await t.locator("dialog").count())
+      throw Error("Grade editor must be a dedicated page.");
+    await gradeEditor
+      .getByRole("heading", { name: "Create salary grade", exact: true })
+      .waitFor();
     await t.getByLabel("Grade or designation").fill("SDE 1");
     await t.getByLabel("Base calculation").selectOption("monthly");
     await t.getByLabel("Monthly salary (₹)").fill("40000");
@@ -300,21 +302,23 @@ async function call(op, x = {}) {
     await t.getByLabel("Reason", { exact: true }).fill("Synthetic adjustment");
     await click("Save adjustment");
     await t.getByText("₹40,500.00", { exact: true }).first().waitFor();
+    await click("Manage salary grades");
     await t
       .getByRole("button", { name: "Edit grade SDE 1", exact: true })
       .click();
-    const editGrade = t.getByRole("dialog", { name: "Edit salary grade" });
+    const editGrade = t.getByRole("region", { name: "Edit salary grade" });
     await editGrade.waitFor({ state: "visible" });
     await editGrade.getByLabel("Monthly salary (₹)").fill("42000");
     await editGrade.getByRole("button", { name: "Save salary grade" }).click();
     await editGrade.waitFor({ state: "hidden" });
+    await click("Back to payroll");
     await t.getByText("₹42,500.00", { exact: true }).first().waitFor();
     await click("Add grade");
     await t.getByLabel("Grade or designation").fill("SDE 1");
     await t.getByLabel("Monthly salary (₹)").fill("1000");
     await click("Save salary grade");
     await t.getByText("This grade already exists.", { exact: false }).waitFor();
-    await t.keyboard.press("Escape");
+    await click("Cancel");
     await gradeEditor.waitFor({ state: "hidden" });
     await t.getByText("₹42,500.00", { exact: true }).first().waitFor();
     await t.getByLabel("Extra deduction (₹)").fill("50000");
@@ -350,6 +354,7 @@ async function call(op, x = {}) {
     if (leaveDay.getDay() === 0) leaveDay.setDate(2);
     const bookingDate = leaveDay.toLocaleDateString("sv-SE");
     if (bookingDate < day) {
+      await click("Approve leave");
       await t.fill("[name=day]", bookingDate);
       await t.fill("[name=reason]", "Family event");
       await t.getByText("1 working day · 1 paid day used").waitFor();
@@ -368,9 +373,11 @@ async function call(op, x = {}) {
         .waitFor();
       await click("Manage leave");
       await click("Cancel leave");
-      await t.locator("dialog input[name=reason]").fill("Demo cancellation");
       await t
-        .locator("dialog")
+        .locator("[data-detail-page] input[name=reason]")
+        .fill("Demo cancellation");
+      await t
+        .locator("[data-detail-page]")
         .getByRole("button", { name: "Confirm cancellation", exact: true })
         .click();
       await t.getByText("12 paid days left").waitFor();
@@ -382,7 +389,9 @@ async function call(op, x = {}) {
     await t.fill("[name=name]", "Z Demo");
     await snap("Add-employee");
     await t
-      .locator("dialog button[type=submit], dialog footer button:last-child")
+      .locator(
+        "[data-detail-page] button[type=submit], [data-detail-page] footer button:last-child",
+      )
       .first()
       .click();
     await t.waitForTimeout(1200);
@@ -430,7 +439,7 @@ async function call(op, x = {}) {
       await reviewRow.getByRole("button", { name: "Draft reminder" }).click();
       await click("Draft with local AI");
       await t
-        .getByRole("dialog")
+        .locator("[data-detail-page]")
         .getByText(/Local AI draft|Standard draft/)
         .waitFor({ timeout: 22000 });
       const draft = await t.locator('textarea[name="message"]').inputValue();
@@ -474,13 +483,13 @@ async function call(op, x = {}) {
     await click("Switch theme");
     await click("Add shift");
 
-    await t.fill("dialog input[name=name]", "Night shift");
-    await t.fill("dialog input[name=start]", "21:00");
-    await t.fill("dialog input[name=end]", "06:00");
+    await t.fill("[data-detail-page] input[name=name]", "Night shift");
+    await t.fill("[data-detail-page] input[name=start]", "21:00");
+    await t.fill("[data-detail-page] input[name=end]", "06:00");
     await t.getByText("Ends next day", { exact: false }).waitFor();
     await snap("Night-shift");
 
-    await t.locator("dialog footer button:last-child").click();
+    await t.locator("[data-detail-page] footer button:last-child").click();
     await t.waitForTimeout(1200);
     if ((await call("review")).shifts.length !== 2) throw Error("shift failed");
     if (
@@ -491,7 +500,7 @@ async function call(op, x = {}) {
       throw Error("night shift missing");
     await click("Today");
     await click("Correct Asha Rao");
-    await t.fill("dialog input[name=reason]", "Example correction");
+    await t.fill("[data-detail-page] input[name=reason]", "Example correction");
     await click("Save correction");
     const approvalMonth = String(Number(day.slice(0, 4)) - 1) + "-01";
     const approvalDay = approvalMonth + "-31";
@@ -555,6 +564,30 @@ async function call(op, x = {}) {
     await click("Confirm unpaid");
     await t.getByText("Unpaid · ₹35,000.00", { exact: true }).waitFor();
     await snap("Payroll-approved");
+    await click("Payroll");
+    await t
+      .getByRole("heading", { name: "Monthly payroll", exact: true })
+      .waitFor();
+    for (const pageName of [
+      "Today",
+      "Employees",
+      "Virtual IDs",
+      "Schedule",
+      "Leave",
+      "Reports",
+      "Month end",
+      "Payroll",
+      "History",
+      "Settings",
+    ]) {
+      await click(pageName);
+      await t
+        .getByRole("region", { name: "What you can do" })
+        .first()
+        .waitFor({ state: "visible" });
+      if (await t.locator("dialog").count())
+        throw Error("Unexpected popup on " + pageName);
+    }
     await click("Lock screen");
     console.log(
       fs.readdirSync(dir),

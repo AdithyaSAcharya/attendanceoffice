@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Plus, X } from "lucide-react";
 import {
   componentBases,
@@ -7,7 +7,8 @@ import {
   type Component,
   type SalaryPlan,
 } from "../shared/payroll";
-import { Button, Input, NativeSelect } from "./components/ui";
+import { Button, Card, Input, NativeSelect } from "./components/ui";
+import { DetailPage } from "./components/PageLayout";
 
 export const currency = (paise: number) =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(
@@ -44,49 +45,32 @@ export function SalaryPlanForm({
     })) ?? [],
   );
   const [error, setError] = useState("");
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const element = dialog.current;
-    element?.showModal();
-    return () => element?.close();
-  }, []);
   function update(index: number, patch: Partial<RuleInput>) {
     setRules((prior) =>
       prior.map((item, i) => (i === index ? { ...item, ...patch } : item)),
     );
   }
   return (
-    <dialog
-      ref={dialog}
-      aria-labelledby="salary-grade-editor-title"
-      className="m-auto w-[92vw] max-w-4xl max-h-[90vh] rounded-xl border bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-950/50 dark:bg-slate-900 dark:text-slate-100"
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) onCancel();
+    <DetailPage
+      title={plan ? "Edit salary grade" : "Create salary grade"}
+      context={"Effective from " + month}
+      guide={{
+        description:
+          "Configure a reusable base salary and earning or deduction rules for this grade.",
+        actions: [
+          "Choose the salary calculation basis and amount",
+          "Add, edit or remove attendance-linked rules",
+          "Save changes from the selected effective month",
+        ],
       }}
+      backLabel="Back to payroll"
+      onBack={onCancel}
+      busy={busy}
+      wide
     >
-      <div className="flex max-h-[90vh] flex-col">
-        <header className="shrink-0 items-start justify-between border-b px-6 py-4">
-          <div>
-            <h2 id="salary-grade-editor-title" className="mb-1">
-              {plan ? "Edit salary grade" : "Create salary grade"}
-            </h2>
-            <p>
-              Effective from {month}. Changes apply from this month until a
-              later version is saved.
-            </p>
-          </div>
-          <Button
-            variant="ghost"
-            aria-label="Close grade editor"
-            disabled={busy}
-            onClick={onCancel}
-          >
-            <X size={18} />
-          </Button>
-        </header>
+      <Card className="p-0">
         <form
-          className="flex min-h-0 flex-col flex-nowrap items-stretch gap-0"
+          className="block"
           onSubmit={async (event) => {
             event.preventDefault();
             if (busy) return;
@@ -119,10 +103,7 @@ export function SalaryPlanForm({
             await onSave(parsed.data);
           }}
         >
-          <fieldset
-            disabled={busy}
-            className="min-h-0 flex-1 overflow-y-auto space-y-4 px-6 py-5"
-          >
+          <fieldset disabled={busy} className="space-y-5 px-6 py-5">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <label>
                 Grade or designation
@@ -319,7 +300,7 @@ export function SalaryPlanForm({
             </div>
           </footer>
         </form>
-      </div>
-    </dialog>
+      </Card>
+    </DetailPage>
   );
 }

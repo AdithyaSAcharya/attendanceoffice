@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { ArrowUpRight, Search } from "lucide-react";
+import { ArrowUpRight, Search, Plus } from "lucide-react";
 import { dateKey, type LeaveRange } from "../shared/domain";
 import { Button, Card, Input, NativeSelect } from "./components/ui";
 import { LeaveApproval, type LoadLeavePreview } from "./LeaveApproval";
 import { LeaveHistory } from "./LeaveHistory";
+import { DetailPage, PageGuide, pageGuides } from "./components/PageLayout";
 import {
   employeeMatches,
   leaveBalance,
@@ -47,7 +48,9 @@ export function Leave({
   const [year, setYear] = useState(initialYear || currentYear);
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState("employee");
-  const [editingAllowance, setEditingAllowance] = useState(false);
+  const [view, setView] = useState<"overview" | "approval" | "allowance">(
+    "overview",
+  );
   const selected = data.people.find((person) => person.id === id);
   const people = data.people.filter((person) => employeeMatches(person, query));
   const years = [
@@ -66,11 +69,116 @@ export function Leave({
       entry.day.startsWith(year) && (scope === "all" || entry.id === id),
   );
 
+  if (view === "approval" && selected)
+    return (
+      <DetailPage
+        title="Approve employee leave"
+        context={selected.name + " · " + year}
+        guide={{
+          description:
+            "Book approved leave and verify the remaining paid leave balance before saving.",
+          actions: [
+            "Choose the leave dates and type",
+            "Review working days and paid-day balance",
+            "Enter the reason and approve",
+          ],
+        }}
+        backLabel="Back to leave"
+        onBack={() => setView("overview")}
+        busy={busy}
+      >
+        <LeaveApproval
+          key={id + year}
+          employee={selected}
+          year={year}
+          revision={data}
+          {...{ busy, loadPreview, onExpired }}
+          onApprove={async (request) => {
+            const saved = await onApprove(request);
+            if (saved) setView("overview");
+            return saved;
+          }}
+        />
+      </DetailPage>
+    );
+  if (view === "allowance" && selected)
+    return (
+      <DetailPage
+        title="Edit leave allowance"
+        context={selected.name + " · " + year}
+        guide={{
+          description:
+            "Set the employee’s annual paid leave allowance for the selected year.",
+          actions: [
+            "Review already booked paid leave",
+            "Enter the paid days available for the year",
+            "Save the allowance to update the leave balance",
+          ],
+        }}
+        backLabel="Back to leave"
+        onBack={() => setView("overview")}
+        busy={busy}
+      >
+        <Card className="max-w-xl space-y-4">
+          <div className="rounded-lg bg-teal-50 dark:bg-teal-950 p-4">
+            <p className="text-sm">Current allowance</p>
+            <p className="font-semibold text-lg text-slate-900 dark:text-slate-100">
+              {balance.used} booked of {balance.allowance} days
+            </p>
+          </div>
+          <form
+            className="stack"
+            key={id + year + balance.allowance}
+            onSubmit={async (event) => {
+              event.preventDefault();
+              const amount = Number(
+                new FormData(event.currentTarget).get("amount"),
+              );
+              if (await onAllowance({ id, year, amount })) setView("overview");
+            }}
+          >
+            <label>
+              Paid days per year
+              <Input
+                name="amount"
+                type="number"
+                min="0"
+                max="366"
+                defaultValue={balance.allowance}
+                required
+              />
+            </label>
+            <div className="flex gap-2 justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => setView("overview")}
+              >
+                Cancel
+              </Button>
+              <Button disabled={busy}>Save allowance</Button>
+            </div>
+          </form>
+        </Card>
+      </DetailPage>
+    );
   return (
     <div className="space-y-5">
-      <div className="grid gap-5 lg:grid-cols-[minmax(15rem,19rem)_minmax(0,1fr)]">
-        <Card>
-          <h2>Employee and year</h2>
+      <PageGuide guide={pageGuides.Leave} />
+      <Card className="space-y-4">
+        <header className="items-center justify-between">
+          <div>
+            <h2 className="mb-1">Employee leave balance</h2>
+            <p>Choose an employee and year to review leave.</p>
+          </div>
+          {selected?.active && selected.joined.slice(0, 4) <= year && (
+            <Button disabled={busy} onClick={() => setView("approval")}>
+              <Plus size={16} /> Approve leave
+            </Button>
+          )}
+        </header>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
           <label className="relative">
             Search employees
             <Search
@@ -86,7 +194,7 @@ export function Leave({
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
-          <label className="mt-3">
+          <label>
             Employee
             <NativeSelect
               className="w-full max-w-none"
@@ -94,7 +202,6 @@ export function Leave({
               value={id}
               onChange={(event) => {
                 setId(event.target.value);
-                setEditingAllowance(false);
               }}
             >
               <option value="">Choose employee</option>
@@ -114,7 +221,7 @@ export function Leave({
           {query && people.length === 0 && (
             <p className="mt-2">No employees match your search.</p>
           )}
-          <label className="mt-3">
+          <label>
             Leave year
             <NativeSelect
               className="w-full max-w-none"
@@ -122,7 +229,6 @@ export function Leave({
               value={year}
               onChange={(event) => {
                 setYear(event.target.value);
-                setEditingAllowance(false);
               }}
             >
               {years.map((value) => (
@@ -130,84 +236,34 @@ export function Leave({
               ))}
             </NativeSelect>
           </label>
-          {selected && (
-            <div className="mt-4 pt-4 border-t space-y-3">
-              <div className="rounded-lg bg-teal-50 dark:bg-teal-950 px-4 py-3">
-                <strong className="text-base">
-                  {balance.remaining} paid days left
-                </strong>
-                <p className="mt-1">
-                  {balance.used} booked of {balance.allowance} days
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {selected.active === 1 && (
-                  <Button
-                    variant="outline"
-                    disabled={busy}
-                    aria-expanded={editingAllowance}
-                    onClick={() => setEditingAllowance(!editingAllowance)}
-                  >
-                    {editingAllowance ? "Close allowance" : "Edit allowance"}
-                  </Button>
-                )}
-                <Button variant="ghost" onClick={() => onProfile(id)}>
-                  Profile <ArrowUpRight size={15} aria-hidden="true" />
-                </Button>
-              </div>
-              {editingAllowance && (
-                <form
-                  className="stack"
-                  key={id + year + balance.allowance}
-                  onSubmit={async (event) => {
-                    event.preventDefault();
-                    const amount = Number(
-                      new FormData(event.currentTarget).get("amount"),
-                    );
-                    if (await onAllowance({ id, year, amount }))
-                      setEditingAllowance(false);
-                  }}
-                >
-                  <label>
-                    Paid days per year
-                    <Input
-                      name="amount"
-                      type="number"
-                      min="0"
-                      max="366"
-                      defaultValue={balance.allowance}
-                      required
-                    />
-                  </label>
-                  <Button disabled={busy} variant="outline">
-                    Save allowance
-                  </Button>
-                </form>
-              )}
+        </div>
+        {selected && (
+          <div className="pt-4 border-t flex flex-wrap items-center justify-between gap-4">
+            <div className="rounded-lg bg-teal-50 dark:bg-teal-950 px-4 py-3">
+              <strong className="text-base">
+                {balance.remaining} paid days left
+              </strong>
+              <p className="mt-1">
+                {balance.used} booked of {balance.allowance} days
+              </p>
             </div>
-          )}
-        </Card>
-        {selected?.active && selected.joined.slice(0, 4) <= year ? (
-          <LeaveApproval
-            key={id + year}
-            employee={selected}
-            year={year}
-            revision={data}
-            {...{ busy, loadPreview, onExpired, onApprove }}
-          />
-        ) : (
-          <Card>
-            <h2>Approve leave</h2>
-            <p>
-              {selected
-                ? selected.active
-                  ? "The employee starts after this leave year."
-                  : "This employee is archived. Their approved leave is available below."
-                : "Choose an employee to check dates and available leave."}
-            </p>
-          </Card>
+            <div className="flex flex-wrap gap-2">
+              {selected.active === 1 && (
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => setView("allowance")}
+                >
+                  Edit allowance
+                </Button>
+              )}
+              <Button variant="ghost" onClick={() => onProfile(id)}>
+                Profile <ArrowUpRight size={15} aria-hidden="true" />
+              </Button>
+            </div>
+          </div>
         )}
-      </div>
+      </Card>
       <Card>
         <header className="mb-4 items-center justify-between">
           <h2 className="mb-0">Approved leave · {year}</h2>
