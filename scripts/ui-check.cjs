@@ -323,7 +323,7 @@ async function call(op, x = {}) {
     await editGrade.getByLabel("Monthly salary (₹)").fill("42000");
     await editGrade.getByRole("button", { name: "Save salary grade" }).click();
     await editGrade.waitFor({ state: "hidden" });
-    await click("Back to payroll");
+    await click("Back to salary details");
     await t.getByText("₹42,500.00", { exact: true }).first().waitFor();
     await click("Add grade");
     await t.getByLabel("Grade or designation").fill("SDE 1");
@@ -384,11 +384,30 @@ async function call(op, x = {}) {
     if ((await t.getByLabel("Extra earning (₹)").inputValue()) !== "999")
       throw Error("Preview must retain unsaved form input when returning");
     await t.getByLabel("Extra earning (₹)").fill("1000");
-    await click("Back to payroll");
+    await click("Back to employee profile");
+    await t
+      .getByRole("heading", { name: "Employee details", exact: true })
+      .waitFor();
+    await t.getByText("Asha Rao", { exact: true }).first().waitFor();
+    await click("Salary & payroll");
+    await t.getByRole("heading", { name: "Employee salary details" }).waitFor();
+    if (await t.getByLabel("Select payroll employee").count())
+      throw Error("Profile payroll must stay scoped to that employee");
+    await click("Back to employee profile");
+    await t
+      .getByRole("heading", { name: "Employee details", exact: true })
+      .waitFor();
+    await click("Payroll");
     await t
       .getByRole("button", { name: "Preview salary slip for Asha Rao" })
       .click();
     await document.getByText("₹42,500.00", { exact: true }).waitFor();
+    await click("Back to payroll");
+    await t
+      .getByRole("heading", { name: "Monthly payroll", exact: true })
+      .waitFor();
+    await t.getByLabel("Select payroll employee").selectOption("T101");
+    await t.getByRole("heading", { name: "Employee salary details" }).waitFor();
     await click("Back to payroll");
     await t
       .getByRole("heading", { name: "Monthly payroll", exact: true })

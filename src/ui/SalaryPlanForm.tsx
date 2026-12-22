@@ -24,6 +24,7 @@ export function SalaryPlanForm({
   busy,
   existingGrades,
   saveError,
+  backLabel,
 }: {
   plan?: SalaryPlan;
   month: string;
@@ -32,6 +33,7 @@ export function SalaryPlanForm({
   busy: boolean;
   existingGrades: string[];
   saveError: string;
+  backLabel: string;
 }) {
   const [grade, setGrade] = useState(plan?.grade ?? "");
   const [basis, setBasis] = useState<SalaryPlan["basis"]>(
@@ -63,7 +65,7 @@ export function SalaryPlanForm({
           "Save changes from the selected effective month",
         ],
       }}
-      backLabel="Back to payroll"
+      backLabel={backLabel}
       onBack={onCancel}
       busy={busy}
       wide

@@ -172,6 +172,18 @@ export function Payroll({
   }
   const exportSlip = (id: string) =>
     save(() => api.slip(month, id), "Salary slip saved.", true, false);
+  const employeeBackLabel = initialEmployee
+    ? "Back to employee profile"
+    : "Back to payroll";
+  function backFromEmployee() {
+    if (initialEmployee) {
+      onProfile(initialEmployee);
+      return;
+    }
+    selectEmployee("");
+    setError("");
+    setFeedback("");
+  }
   const monthPicker = (
     <label>
       Payroll month
@@ -276,6 +288,13 @@ export function Payroll({
         busy={busy}
         existingGrades={data.plans.map((plan) => plan.grade)}
         saveError={error}
+        backLabel={
+          showGrades
+            ? "Back to salary grades"
+            : employeeId
+              ? "Back to salary details"
+              : "Back to payroll"
+        }
         onCancel={() => {
           setError("");
           setEdit(null);
@@ -301,7 +320,7 @@ export function Payroll({
             "View the locked grade versions for approved payroll",
           ],
         }}
-        backLabel="Back to payroll"
+        backLabel={employeeId ? "Back to salary details" : "Back to payroll"}
         onBack={() => {
           setShowGrades(false);
           setError("");
@@ -390,26 +409,24 @@ export function Payroll({
                 "Preview and download a provisional salary slip",
               ],
         }}
-        backLabel="Back to payroll"
-        onBack={() => {
-          selectEmployee("");
-          setError("");
-          setFeedback("");
-        }}
+        backLabel={employeeBackLabel}
+        onBack={backFromEmployee}
         busy={busy}
         wide
       >
         <Card className="flex flex-wrap items-end gap-4">
           {monthPicker}
-          <label>Employee{employeePicker}</label>
+          {!initialEmployee && <label>Employee{employeePicker}</label>}
           <div className="ml-auto flex flex-wrap gap-2">
-            <Button
-              variant="ghost"
-              disabled={busy}
-              onClick={() => onProfile(employee.id)}
-            >
-              Employee profile
-            </Button>
+            {!initialEmployee && (
+              <Button
+                variant="ghost"
+                disabled={busy}
+                onClick={() => onProfile(employee.id)}
+              >
+                Employee profile
+              </Button>
+            )}
             <Button
               variant="outline"
               disabled={busy}
@@ -457,6 +474,35 @@ export function Payroll({
           assign={(value) => save(() => api.assign(value))}
           adjust={(value) => save(() => api.adjust(value))}
         />
+      </DetailPage>,
+    );
+  if (initialEmployee)
+    return withPreview(
+      <DetailPage
+        title="Employee salary details"
+        context={initialEmployee}
+        guide={{
+          description:
+            "Review payroll for the employee selected in their profile.",
+          actions: ["Choose a payroll month", "Return to the employee profile"],
+        }}
+        backLabel={employeeBackLabel}
+        onBack={backFromEmployee}
+        busy={busy}
+      >
+        <Card className="space-y-3">
+          {monthPicker}
+          {messages}
+          {data ? (
+            <p>This employee is not included in the selected payroll month.</p>
+          ) : error ? (
+            <Button variant="outline" onClick={() => retry(attempt + 1)}>
+              Retry
+            </Button>
+          ) : (
+            <p role="status">Loading employee salary details…</p>
+          )}
+        </Card>
       </DetailPage>,
     );
   return withPreview(
