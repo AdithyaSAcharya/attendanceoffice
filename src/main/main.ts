@@ -659,8 +659,14 @@ else
               today,
               (r.net === null
                 ? "Cleared final net override: "
-                : "Final net set to INR " + (r.net / 100).toFixed(2) + ": ") +
-                r.reason,
+                : "Final net set to INR " +
+                  (r.net / 100).toFixed(2) +
+                  (r.waiveAttendanceDeductions === true
+                    ? "; attendance deductions waived"
+                    : r.waiveAttendanceDeductions === false
+                      ? "; attendance deductions applied"
+                      : "") +
+                  ": ") + r.reason,
               "Final pay override · " + r.month,
               operator,
               account,
@@ -1104,7 +1110,7 @@ else
           try {
             if (
               copy.pragma("integrity_check", { simple: true }) !== "ok" ||
-              ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(
+              ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].includes(
                 Number(copy.pragma("user_version", { simple: true })),
               ) ||
               (copy.pragma("foreign_key_check") as unknown[]).length > 0 ||
@@ -1157,10 +1163,16 @@ else
               "firms",
               "firm_assignments",
               "salary_net_overrides",
+              "salary_deduction_waivers",
             ];
             db.transaction(() => {
               for (const t of [...tables].reverse()) run("DELETE FROM " + t);
               for (const t of tables) {
+                if (
+                  t === "salary_deduction_waivers" &&
+                  Number(copy.pragma("user_version", { simple: true })) < 11
+                )
+                  continue;
                 if (
                   [
                     "firms",

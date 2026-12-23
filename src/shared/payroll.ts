@@ -87,6 +87,7 @@ export type NetOverride = {
   month: string;
   net: number;
   reason: string;
+  waiveAttendanceDeductions?: boolean;
 };
 export type PayLine = {
   name: string;
@@ -95,6 +96,7 @@ export type PayLine = {
   rate: number;
   basis: string;
   amount: number;
+  waivedAmount?: number;
 };
 export type PayCalculation = {
   lines: PayLine[];
@@ -160,6 +162,16 @@ function componentQuantities(facts: PayrollFacts, base: number) {
   return units;
 }
 
+const attendanceDeductionBases = new Set<string>(
+  Object.entries(componentBases)
+    .filter(([basis]) => basis !== "fixed" && basis !== "percent")
+    .map(([, label]) => label),
+);
+
+export function isAttendanceDeduction(line: Pick<PayLine, "kind" | "basis">) {
+  return line.kind === "deduction" && attendanceDeductionBases.has(line.basis);
+}
+
 export function calculatePay(
   plan: SalaryPlan,
   assignment: SalaryAssignment,
@@ -183,7 +195,7 @@ export function calculatePay(
   const units = componentQuantities(facts, base);
   for (const component of plan.components) {
     const unitsUsed = units[component.basis];
-    lines.push({
+    const line: PayLine = {
       name: component.name,
       kind: component.kind,
       basis: componentBases[component.basis],
@@ -191,7 +203,16 @@ export function calculatePay(
       quantity:
         component.basis === "percent" ? base / 100 : ratioValue(unitsUsed),
       amount: roundedAmount(component.rate, unitsUsed),
-    });
+    };
+    if (
+      netOverride?.waiveAttendanceDeductions &&
+      isAttendanceDeduction(line) &&
+      line.amount
+    ) {
+      line.waivedAmount = line.amount;
+      line.amount = 0;
+    }
+    lines.push(line);
   }
   if (adjustment) {
     for (const kind of ["earning", "deduction"] as const) {
@@ -328,7 +349,7 @@ export function calculateDailyPay(
   for (const [index, line] of calculation.lines.slice(1).entries()) {
     const component = plan.components[index];
     const amounts =
-      !component || component.basis === "fixed"
+      !component || component.basis === "fixed" || line.waivedAmount
         ? []
         : distribute(
             line.rate,

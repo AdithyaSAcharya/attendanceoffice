@@ -264,7 +264,11 @@ export function SalaryEmployee({
                     <td>
                       {line.name}
                       <div className="text-xs text-slate-500">
-                        {line.kind === "earning" ? "Earning" : "Deduction"}
+                        {line.waivedAmount
+                          ? "Waived deduction"
+                          : line.kind === "earning"
+                            ? "Earning"
+                            : "Deduction"}
                       </div>
                     </td>
                     <td>{line.basis}</td>
@@ -280,11 +284,20 @@ export function SalaryEmployee({
                     </td>
                     <td
                       className={
-                        line.kind === "deduction" ? "text-red-600" : ""
+                        line.kind === "deduction" && !line.waivedAmount
+                          ? "text-red-600"
+                          : ""
                       }
                     >
-                      {line.kind === "deduction" ? "−" : ""}
+                      {line.kind === "deduction" && !line.waivedAmount
+                        ? "−"
+                        : ""}
                       {currency(line.amount)}
+                      {!!line.waivedAmount && (
+                        <p className="text-xs">
+                          {currency(line.waivedAmount)} waived
+                        </p>
+                      )}
                     </td>
                   </tr>
                 ))}

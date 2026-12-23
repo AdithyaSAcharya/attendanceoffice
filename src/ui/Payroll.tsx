@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Plus, Download, LockKeyhole, Eye, Layers } from "lucide-react";
 import { PageGuide, DetailPage, pageGuides } from "./components/PageLayout";
-import { dateKey } from "../shared/domain";
+import { dateKey, days, offset } from "../shared/domain";
 import {
   payBases,
   hasPayrollActivity,
@@ -166,6 +166,45 @@ export function Payroll({
     !incomplete &&
     !pending &&
     !negative;
+  const approvalDate = offset(days(month + "-01", "Monthly").at(-1)!, 1);
+  const approvalMessage = data?.approval
+    ? "Locked by " +
+      data.approval.approvedBy +
+      " · " +
+      new Date(data.approval.approvedAt).toLocaleString("en-IN")
+    : month >= currentMonth
+      ? "Approval opens on " +
+        new Date(approvalDate + "T12:00").toLocaleDateString("en-GB", {
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+        }) +
+        ", after this payroll month ends."
+      : actionReady
+        ? "All payroll records are ready for approval."
+        : "Resolve missing salary assignments, incomplete shifts and negative salaries before approval.";
+  const approveMonth = () =>
+    save(() => api.approve(month), "Payroll approved and locked.", true);
+  const employeeApproval =
+    data && !approved ? (
+      <Card className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex-1 min-w-0">
+          <h2 className="mb-1">Monthly payroll approval</h2>
+          <p>{approvalMessage}</p>
+          <p className="text-xs mt-1">
+            Saving final pay fixes the employee’s draft net amount. Approval
+            locks every employee’s salary for this month and enables payment
+            recording.
+          </p>
+        </div>
+        <Button
+          disabled={busy || !actionReady}
+          onClick={() => void approveMonth()}
+        >
+          <LockKeyhole size={16} /> Approve and lock month
+        </Button>
+      </Card>
+    ) : null;
   function openPreview(id: string) {
     previewScroll.current = window.scrollY;
     setError("");
@@ -258,6 +297,7 @@ export function Payroll({
       busy={busy}
     >
       {messages}
+      {employeeApproval}
       {data && slipEmployee?.calculation ? (
         <>
           {!approved && (
@@ -467,6 +507,7 @@ export function Payroll({
           </div>
         </Card>
         {messages}
+        {employeeApproval}
         <SalaryEmployee
           key={
             month +
@@ -576,18 +617,7 @@ export function Payroll({
                 <h3 className="font-semibold">
                   {approved ? "Approved payroll" : "Payroll approval"}
                 </h3>
-                <p>
-                  {data.approval
-                    ? "Locked by " +
-                      data.approval.approvedBy +
-                      " · " +
-                      new Date(data.approval.approvedAt).toLocaleString("en-IN")
-                    : month >= currentMonth
-                      ? "Final approval becomes available after the calendar month ends."
-                      : actionReady
-                        ? "All payroll records are ready for approval."
-                        : "Resolve missing assignments, incomplete shifts and negative salaries before approval."}
-                </p>
+                <p>{approvalMessage}</p>
               </div>
             </header>
             <div className="payroll-actions">
@@ -625,13 +655,7 @@ export function Payroll({
               {!approved && (
                 <Button
                   disabled={busy || !actionReady}
-                  onClick={() =>
-                    void save(
-                      () => api.approve(month),
-                      "Payroll approved and locked.",
-                      true,
-                    )
-                  }
+                  onClick={() => void approveMonth()}
                 >
                   <LockKeyhole size={16} /> Approve and lock
                 </Button>

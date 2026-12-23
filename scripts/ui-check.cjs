@@ -390,6 +390,15 @@ async function call(op, x = {}) {
       .waitFor();
     await document.getByText("₹42,500.00", { exact: true }).waitFor();
     await document.getByText("Example Consulting", { exact: true }).waitFor();
+    if (
+      !(await slipPreview
+        .getByRole("button", { name: "Approve and lock month" })
+        .isDisabled())
+    )
+      throw Error("Current payroll month must remain open");
+    await slipPreview
+      .getByText("Approval opens on", { exact: false })
+      .waitFor();
     await slipPreview.getByLabel("Final net amount (₹)").fill("43000");
     await slipPreview
       .getByLabel("Override reason")
@@ -646,8 +655,8 @@ async function call(op, x = {}) {
     await call("correct", {
       id: "PAY-DEMO",
       day: approvalDay,
-      arrival: "09:00",
-      departure: "18:00",
+      arrival: "09:15",
+      departure: "18:15",
       reason: "Training payroll",
     });
     await call("salaryPlan", {
@@ -656,7 +665,14 @@ async function call(op, x = {}) {
         effective: approvalMonth,
         basis: "monthly",
         rate: 3500000,
-        components: [],
+        components: [
+          {
+            name: "Late arrival",
+            kind: "deduction",
+            basis: "lateDays",
+            rate: 15000,
+          },
+        ],
       },
     });
     await call("salaryAssign", {
@@ -667,7 +683,34 @@ async function call(op, x = {}) {
     });
     await click("Payroll");
     await t.getByLabel("Payroll month").fill(approvalMonth);
-    await click("Approve and lock");
+    await t.getByLabel("Select payroll employee").selectOption("PAY-DEMO");
+    await click("Preview salary slip");
+    await slipPreview
+      .getByRole("heading", { name: "Final net salary" })
+      .waitFor();
+    await slipPreview
+      .getByText("Late arrival · 1 × ₹150.00", { exact: true })
+      .waitFor();
+    await slipPreview
+      .getByLabel("Waive attendance deductions for this month")
+      .check();
+    await slipPreview.getByLabel("Final net amount (₹)").fill("35000");
+    await slipPreview.getByLabel("Override reason").fill("Giving full salary");
+    await slipPreview
+      .getByRole("button", { name: "Save final amount" })
+      .click();
+    await document
+      .getByText("₹0.00 (₹150.00 waived)", { exact: true })
+      .waitFor();
+    await snap("Waived-deduction-payslip");
+    await slipPreview
+      .getByRole("button", { name: "Approve and lock month" })
+      .click();
+    await document
+      .getByRole("heading", { name: "Approved salary slip" })
+      .waitFor();
+    await click("Back to salary details");
+    await click("Back to payroll");
     await t
       .getByRole("heading", { name: "Approved payroll", exact: true })
       .waitFor();

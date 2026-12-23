@@ -59,9 +59,15 @@ export function makeSalarySlip(
     attendance,
     lines: c.lines.map((line) => ({
       name: line.name,
-      type: line.kind === "earning" ? "Earning" : "Deduction",
+      type: line.waivedAmount
+        ? "Waived deduction"
+        : line.kind === "earning"
+          ? "Earning"
+          : "Deduction",
       basis: line.basis,
-      amount: (line.kind === "deduction" ? "−" : "") + rupees(line.amount),
+      amount: line.waivedAmount
+        ? rupees(0) + " (" + rupees(line.waivedAmount) + " waived)"
+        : (line.kind === "deduction" ? "−" : "") + rupees(line.amount),
     })),
     totals: [
       ["Gross earnings", rupees(c.gross)],

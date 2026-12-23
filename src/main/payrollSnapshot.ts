@@ -33,14 +33,23 @@ const calculation = z
   .object({
     lines: z
       .array(
-        z.object({
-          name: z.string(),
-          kind: z.enum(["earning", "deduction"]),
-          quantity,
-          rate: money,
-          basis: z.string(),
-          amount: money,
-        }),
+        z
+          .object({
+            name: z.string(),
+            kind: z.enum(["earning", "deduction"]),
+            quantity,
+            rate: money,
+            basis: z.string(),
+            amount: money,
+            waivedAmount: money.optional(),
+          })
+          .refine(
+            (line) =>
+              line.waivedAmount === undefined ||
+              (line.kind === "deduction" &&
+                line.amount === 0 &&
+                line.waivedAmount > 0),
+          ),
       )
       .min(1),
     gross: money,
@@ -99,6 +108,7 @@ const employee = z.object({
       month: monthSchema,
       net: money,
       reason: z.string(),
+      waiveAttendanceDeductions: z.boolean().optional(),
     })
     .optional(),
   adjustment: z

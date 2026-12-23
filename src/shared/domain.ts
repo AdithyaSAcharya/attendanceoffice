@@ -76,6 +76,7 @@ export const request = z.discriminatedUnion("op", [
     id,
     month: monthSchema,
     net: moneySchema.nullable(),
+    waiveAttendanceDeductions: z.boolean().optional(),
     reason: name,
   }),
   z.object({

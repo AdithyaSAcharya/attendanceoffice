@@ -607,7 +607,7 @@ test("v1 upgrade retains punches, shifts and audit across restart", () => {
       const { db, report, all } = open(file);
       assert.equal(report("2024-01-02", "Daily")[0].late, 12);
       assert.equal(all("SELECT * FROM audit").length, 1);
-      assert.equal(db.pragma("user_version", { simple: true }), 10);
+      assert.equal(db.pragma("user_version", { simple: true }), 11);
       db.close();
     }
   } finally {
@@ -735,7 +735,7 @@ test("v3 constraint upgrade retains prior attendance and holiday links", () => {
           /inDate TEXT[^;]*;/,
           "PRIMARY KEY(day,id),CHECK(departure IS NULL OR departure>arrival));",
         )
-        .replace("user_version=10", "user_version=3"),
+        .replace("user_version=11", "user_version=3"),
     );
     old.exec(
       "INSERT INTO employees VALUES('N','Test','','General','Standard',1,'2024-01-01');INSERT INTO attendance VALUES('N','2024-01-01','09:00','17:00','09:00','18:00',1,'Manual');INSERT INTO holiday_work VALUES('2024-01-01','N','Test day')",
@@ -1963,6 +1963,116 @@ test("Approved daily allocation is frozen and legacy approvals can be reconstruc
       month,
     );
     assert.deepEqual(payroll.review(month).employees[0].dailyBreakdown, saved);
+  } finally {
+    s.db.close();
+  }
+});
+
+test("Final salary can waive attendance deductions while preserving other deductions and approved history", () => {
+  const s = open(":memory:");
+  try {
+    const { payrollStore } = bundle("src/main/payroll.ts");
+    const { makeSalarySlip } = bundle("src/shared/salarySlip.ts");
+    const { allocationTotals } = bundle("src/shared/payroll.ts");
+    const payroll = payrollStore(s);
+    const month = "2024-01",
+      id = "WAIVE";
+    s.run(
+      "INSERT INTO employees VALUES('WAIVE','Synthetic Person','','General','Standard',1,'2024-01-31')",
+    );
+    s.snapshot(true);
+    s.record(id, "2024-01-31", "09:15", "18:15", "Simulation");
+    payroll.savePlan({
+      grade: "Waiver grade",
+      effective: month,
+      basis: "monthly",
+      rate: 2000000,
+      components: [
+        { name: "Travel", kind: "earning", basis: "fixed", rate: 100000 },
+        {
+          name: "Late arrival",
+          kind: "deduction",
+          basis: "lateDays",
+          rate: 15000,
+        },
+        {
+          name: "Fixed deduction",
+          kind: "deduction",
+          basis: "fixed",
+          rate: 5000,
+        },
+      ],
+    });
+    payroll.assign({ id, grade: "Waiver grade", effective: month, rate: null });
+    const item = { month, id, net: 2300000, reason: "Full salary" };
+    payroll.setNetOverride(item);
+    let employee = payroll.review(month).employees[0];
+    assert.equal(employee.calculation.deductions, 20000);
+    assert.equal(employee.calculation.gross, 2320000);
+    payroll.setNetOverride({ ...item, waiveAttendanceDeductions: true });
+    employee = payroll.review(month).employees[0];
+    assert.equal(employee.calculation.deductions, 5000);
+    assert.equal(employee.calculation.gross, 2305000);
+    assert.equal(employee.calculation.net, 2300000);
+    const late = employee.calculation.lines.find(
+      (line) => line.name === "Late arrival",
+    );
+    assert.equal(late.waivedAmount, 15000);
+    assert.equal(late.amount, 0);
+    assert.equal(
+      employee.dailyBreakdown.days[0].items.some(
+        (line) => line.name === "Late arrival",
+      ),
+      false,
+    );
+    assert.equal(
+      [...employee.dailyBreakdown.days, employee.dailyBreakdown.monthly].reduce(
+        (sum, row) => sum + allocationTotals(row).net,
+        0,
+      ),
+      2300000,
+    );
+    const report = payroll.review(month);
+    const slip = makeSalarySlip(month, report, employee);
+    assert.equal(
+      slip.lines.find((line) => line.name === "Late arrival").type,
+      "Waived deduction",
+    );
+    assert.equal(
+      slip.lines.find((line) => line.name === "Late arrival").amount,
+      "₹0.00 (₹150.00 waived)",
+    );
+    payroll.setNetOverride({ ...item, waiveAttendanceDeductions: false });
+    assert.equal(
+      payroll.review(month).employees[0].calculation.deductions,
+      20000,
+    );
+    payroll.setNetOverride({ ...item, waiveAttendanceDeductions: true });
+    payroll.setNetOverride({ ...item, net: null });
+    assert.equal(s.all("SELECT * FROM salary_deduction_waivers").length, 0);
+    assert.equal(payroll.review(month).employees[0].calculation.net, 2080000);
+    payroll.setNetOverride({ ...item, waiveAttendanceDeductions: true });
+    const approved = payroll.approve(month, "Training Admin");
+    assert.equal(
+      approved.employees[0].netOverride.waiveAttendanceDeductions,
+      true,
+    );
+    assert.equal(
+      approved.employees[0].calculation.lines.find(
+        (line) => line.name === "Late arrival",
+      ).waivedAmount,
+      15000,
+    );
+    s.record(id, "2024-01-31", "09:00", "18:00", "Manual");
+    assert.deepEqual(
+      payroll.review(month).employees[0].calculation,
+      approved.employees[0].calculation,
+    );
+    assert.throws(
+      () =>
+        payroll.setNetOverride({ ...item, waiveAttendanceDeductions: false }),
+      /locked/,
+    );
   } finally {
     s.db.close();
   }

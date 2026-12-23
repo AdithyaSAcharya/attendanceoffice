@@ -135,6 +135,18 @@ export function payrollStore(
       item.net,
       item.reason,
     );
+    if (item.waiveAttendanceDeductions === true)
+      store.run(
+        "INSERT OR IGNORE INTO salary_deduction_waivers VALUES(?,?)",
+        item.id,
+        item.month,
+      );
+    else if (item.waiveAttendanceDeductions === false)
+      store.run(
+        "DELETE FROM salary_deduction_waivers WHERE id=? AND month=?",
+        item.id,
+        item.month,
+      );
   }
   function draft(month: string): PayrollReview {
     const plans = store
@@ -159,8 +171,14 @@ export function payrollStore(
     );
     const overrides = new Map<string, NetOverride>(
       store
-        .all("SELECT * FROM salary_net_overrides WHERE month=?", month)
-        .map((item) => [item.id, item]),
+        .all(
+          "SELECT n.*,EXISTS(SELECT 1 FROM salary_deduction_waivers w WHERE w.id=n.id AND w.month=n.month) waived FROM salary_net_overrides n WHERE n.month=?",
+          month,
+        )
+        .map(({ waived, ...item }) => [
+          item.id,
+          { ...item, ...(waived ? { waiveAttendanceDeductions: true } : {}) },
+        ]),
     );
     const monthEnd = days(month + "-01", "Monthly").at(-1)!;
     const attendance = store.payrollAttendance(month);

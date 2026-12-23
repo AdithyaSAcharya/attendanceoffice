@@ -66,10 +66,11 @@ export function payrollWorkbook(month: string, report: PayrollReview) {
     "Quantity",
     "Rate",
     "Amount (INR)",
+    "Waived amount (INR)",
   ];
   details.addRow(detailHeaders);
   details.columns = detailHeaders.map((_, i) => ({
-    width: [16, 26, 29, 15, 45, 16, 16, 18][i],
+    width: [16, 26, 29, 19, 45, 16, 16, 18, 20][i],
   }));
   let gross = 0,
     deductions = 0,
@@ -105,13 +106,18 @@ export function payrollWorkbook(month: string, report: PayrollReview) {
         row.id,
         row.name,
         line.name,
-        line.kind === "earning" ? "Earning" : "Deduction",
+        line.waivedAmount
+          ? "Waived deduction"
+          : line.kind === "earning"
+            ? "Earning"
+            : "Deduction",
         line.basis,
         line.quantity,
         line.basis === "% of calculated base salary"
           ? line.rate / 100 + "%"
           : money(line.rate),
         money(line.amount),
+        line.waivedAmount ? money(line.waivedAmount) : null,
       ]);
   }
   const total = summary.addRow([
@@ -131,6 +137,7 @@ export function payrollWorkbook(month: string, report: PayrollReview) {
   for (const col of [9, 10, 11]) summary.getColumn(col).numFmt = "#,##0.00";
   summary.getColumn(8).numFmt = "0.00";
   details.getColumn(8).numFmt = "#,##0.00";
+  details.getColumn(9).numFmt = "#,##0.00";
   for (const [sheet, row] of [
     [summary, 4],
     [details, 1],
