@@ -36,5 +36,10 @@ CREATE TABLE IF NOT EXISTS salary_adjustments(id TEXT NOT NULL REFERENCES employ
 CREATE TABLE IF NOT EXISTS employee_virtual_ids(id TEXT PRIMARY KEY REFERENCES employees(id),cipher BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS payroll_approvals(month TEXT PRIMARY KEY,approvedAt TEXT NOT NULL,approvedBy TEXT NOT NULL,snapshot TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS payroll_payments(month TEXT NOT NULL REFERENCES payroll_approvals(month),id TEXT NOT NULL REFERENCES employees(id),paidDate TEXT NOT NULL,method TEXT NOT NULL,reference TEXT NOT NULL,recordedBy TEXT NOT NULL,recordedAt TEXT NOT NULL,PRIMARY KEY(month,id));
-PRAGMA user_version=9;
+CREATE TABLE IF NOT EXISTS firms(id TEXT PRIMARY KEY,name TEXT NOT NULL COLLATE NOCASE UNIQUE);
+CREATE TABLE IF NOT EXISTS firm_assignments(id TEXT NOT NULL REFERENCES employees(id),effective TEXT NOT NULL,firmId TEXT NOT NULL REFERENCES firms(id),PRIMARY KEY(id,effective));
+CREATE TABLE IF NOT EXISTS salary_net_overrides(id TEXT NOT NULL REFERENCES employees(id),month TEXT NOT NULL,net INTEGER NOT NULL CHECK(net>=0),reason TEXT NOT NULL,PRIMARY KEY(id,month));
+INSERT OR IGNORE INTO firms VALUES('main','Main Office');
+INSERT OR IGNORE INTO firm_assignments SELECT id,joined,'main' FROM employees e WHERE NOT EXISTS (SELECT 1 FROM firm_assignments f WHERE f.id=e.id);
+PRAGMA user_version=10;
 COMMIT;

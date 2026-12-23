@@ -15,6 +15,7 @@ import {
 import { Button, Card, Input, NativeSelect } from "./components/ui";
 import { SalaryPlanForm, currency } from "./SalaryPlanForm";
 import { SalaryEmployee } from "./SalaryEmployee";
+import { FinalPayOverride, type NetOverrideInput } from "./FinalPayOverride";
 import { makeSalarySlip } from "../shared/salarySlip";
 import { SalarySlipPreview } from "./SalarySlipPreview";
 
@@ -23,6 +24,7 @@ export type PayrollAPI = {
   plan: (plan: SalaryPlan) => Promise<unknown>;
   assign: (value: SalaryAssignment) => Promise<unknown>;
   adjust: (value: Adjustment) => Promise<unknown>;
+  netOverride: (value: NetOverrideInput) => Promise<unknown>;
   approve: (month: string) => Promise<unknown>;
   excel: (month: string) => Promise<unknown>;
   slip: (month: string, id: string) => Promise<unknown>;
@@ -232,6 +234,8 @@ export function Payroll({
     </>
   );
   const slipEmployee = data?.employees.find((item) => item.id === previewId);
+  const saveNetOverride = (value: NetOverrideInput) =>
+    save(() => api.netOverride(value), "Final salary updated.");
   const previewPage = previewId ? (
     <DetailPage
       title="Salary slip preview"
@@ -255,11 +259,27 @@ export function Payroll({
     >
       {messages}
       {data && slipEmployee?.calculation ? (
-        <SalarySlipPreview
-          slip={makeSalarySlip(month, data, slipEmployee)}
-          busy={busy}
-          onDownload={() => void exportSlip(previewId)}
-        />
+        <>
+          {!approved && (
+            <FinalPayOverride
+              key={
+                month +
+                slipEmployee.id +
+                JSON.stringify(slipEmployee.netOverride) +
+                slipEmployee.calculation.net
+              }
+              employee={slipEmployee}
+              month={month}
+              busy={busy}
+              save={saveNetOverride}
+            />
+          )}
+          <SalarySlipPreview
+            slip={makeSalarySlip(month, data, slipEmployee)}
+            busy={busy}
+            onDownload={() => void exportSlip(previewId)}
+          />
+        </>
       ) : (
         <Card>
           <p>
@@ -453,6 +473,7 @@ export function Payroll({
             employee.id +
             JSON.stringify(employee.assignment) +
             JSON.stringify(employee.adjustment) +
+            JSON.stringify(employee.netOverride) +
             JSON.stringify(employee.payment) +
             approved
           }
@@ -473,6 +494,7 @@ export function Payroll({
           }
           assign={(value) => save(() => api.assign(value))}
           adjust={(value) => save(() => api.adjust(value))}
+          netOverride={saveNetOverride}
         />
       </DetailPage>,
     );
@@ -721,6 +743,7 @@ export function Payroll({
                   <tr>
                     <th>Employee</th>
                     <th>Grade</th>
+                    <th>Firm</th>
                     <th>Gross</th>
                     <th>Deductions</th>
                     <th>Net</th>
@@ -735,6 +758,7 @@ export function Payroll({
                         item.name,
                         item.id,
                         item.department,
+                        item.firm,
                         item.assignment?.grade ?? "",
                       ]
                         .join(" ")
@@ -753,6 +777,7 @@ export function Payroll({
                           </Button>
                         </td>
                         <td>{item.assignment?.grade ?? "Unassigned"}</td>
+                        <td>{item.firm || "—"}</td>
                         <td>
                           {item.calculation
                             ? currency(item.calculation.gross)

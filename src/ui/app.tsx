@@ -1,6 +1,6 @@
 import { Payroll, type PayrollAPI } from "./Payroll";
 import type { PersonalAPI } from "./PersonalDetails";
-import { Wallet, IdCard } from "lucide-react";
+import { Wallet, IdCard, Building2 } from "lucide-react";
 import { VirtualIds } from "./VirtualIds";
 import type { VirtualIdAPI } from "./VirtualIdEditor";
 import { Rules, BreakEditor, BreakWarnings } from "./Office";
@@ -87,6 +87,7 @@ const payrollAPI: PayrollAPI = {
   plan: (plan) => invoke("salaryPlan", { plan }),
   assign: (value) => invoke("salaryAssign", value),
   adjust: (value) => invoke("salaryAdjust", value),
+  netOverride: (value) => invoke("salaryNetOverride", value),
   approve: (month) => invoke("payrollApprove", { month }),
   excel: (month) => invoke("payrollExcel", { month }),
   slip: (month, id) => invoke("payrollSlip", { month, id }),
@@ -466,7 +467,7 @@ function App() {
       )
         return M("Check-out must be later than check-in.");
     }
-    if (op === "message") v.id = edit.id;
+    if (op === "message" || (op === "firm" && edit.id)) v.id = edit.id;
     action(op, v);
   };
   const admin = !!db.people;
@@ -533,6 +534,7 @@ function App() {
   const nav = [
     "Attendance",
     "Employees",
+    "Firms",
     "Virtual IDs",
     "Schedule",
     "Leave",
@@ -545,6 +547,7 @@ function App() {
   const headings = [
     "Today’s attendance",
     "Employees",
+    "Firms",
     "Virtual IDs",
     "Work schedule",
     "Leave management",
@@ -557,6 +560,7 @@ function App() {
   const icons = [
     LayoutDashboard,
     Users,
+    Building2,
     IdCard,
     CalendarDays,
     CalendarCheck,
@@ -569,6 +573,7 @@ function App() {
   const names = [
     "Today",
     "Employees",
+    "Firms",
     "Virtual IDs",
     "Schedule",
     "Leave",
@@ -588,6 +593,7 @@ function App() {
     message: "WhatsApp message",
     shift: edit.name ? "Edit shift" : "Add shift",
     department: "Add department",
+    firm: edit.id ? "Edit firm" : "Add firm",
     holiday: "Add holiday",
     password: "Change password",
   };
@@ -728,13 +734,13 @@ function App() {
                 const Icon = icons[i];
                 return (
                   <React.Fragment key={p}>
-                    {[0, 4, 7, 8].includes(i) && (
+                    {[0, 5, 8, 9].includes(i) && (
                       <p className="sidebar-group">
                         {i === 0
                           ? "Office"
-                          : i === 4
+                          : i === 5
                             ? "Attendance"
-                            : i === 7
+                            : i === 8
                               ? "Finance"
                               : "Administration"}
                       </p>
@@ -929,6 +935,7 @@ function App() {
                           />
                         </button>
                       ),
+                      firm: e.firm,
                       shift: e.shift,
                       joined: pretty(e.joined),
                       fingerprint: (
@@ -956,6 +963,66 @@ function App() {
                         </div>
                       ),
                     }))}
+                  />
+                </Card>
+              )}
+              {page === "Firms" && (
+                <Card className="p-0">
+                  <header className="table-toolbar">
+                    <div className="mr-auto">
+                      <h2 className="mb-1">Firm directory</h2>
+                      <p className="text-xs">
+                        {db.firms.length} firms · employee assignments
+                      </p>
+                    </div>
+                    <Button onClick={() => show("firm")}>
+                      <Plus size={16} /> Add firm
+                    </Button>
+                  </header>
+                  <Grid
+                    rows={db.firms.map((firm: { id: string; name: string }) => {
+                      const members = roster.filter(
+                        (employee) => employee.firmId === firm.id,
+                      );
+                      return {
+                        firm: firm.name,
+                        employees: members.filter((employee) => employee.active)
+                          .length,
+                        archived: members.filter((employee) => !employee.active)
+                          .length,
+                        actions: (
+                          <div className="flex gap-2">
+                            <Button
+                              variant="ghost"
+                              onClick={() => {
+                                open("Employees");
+                                searchFor(firm.name);
+                              }}
+                            >
+                              View employees
+                            </Button>
+                            <Button
+                              variant="outline"
+                              onClick={() => show("firm", firm)}
+                              aria-label={"Edit firm " + firm.name}
+                            >
+                              Edit
+                            </Button>
+                            {firm.id !== "main" && !members.length && (
+                              <Button
+                                variant="ghost"
+                                onClick={() =>
+                                  confirm("Remove this firm?") &&
+                                  action("deleteFirm", { id: firm.id })
+                                }
+                              >
+                                Remove
+                              </Button>
+                            )}
+                          </div>
+                        ),
+                      };
+                    })}
                   />
                 </Card>
               )}
@@ -1523,6 +1590,23 @@ function App() {
                             edit.shift || "Standard",
                           )}
                         </div>
+                        <label>
+                          Firm
+                          <NativeSelect
+                            required
+                            name="firmId"
+                            aria-label="Firm"
+                            defaultValue={edit.firmId || "main"}
+                          >
+                            {db.firms.map(
+                              (firm: { id: string; name: string }) => (
+                                <option key={firm.id} value={firm.id}>
+                                  {firm.name}
+                                </option>
+                              ),
+                            )}
+                          </NativeSelect>
+                        </label>
                         {field(
                           "phone",
                           "WhatsApp number with country code (optional)",
@@ -1531,7 +1615,8 @@ function App() {
                           true,
                         )}
                         <p className="text-xs">
-                          Manage departments and shifts in Schedule.
+                          Manage departments and shifts in Schedule, and
+                          employer names in Firms.
                         </p>
                       </>
                     )}
@@ -1587,6 +1672,8 @@ function App() {
                       </>
                     )}
                     {kind === "department" && field("name", "Department name")}
+                    {kind === "firm" &&
+                      field("name", "Firm name", "text", edit.name)}
                     {kind === "password" && (
                       <>
                         {field("current", "Current password", "password")}

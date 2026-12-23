@@ -49,10 +49,13 @@ export function payrollWorkbook(month: string, report: PayrollReview) {
     "Method",
     "Reference",
     "Recorded by",
+    "Firm",
   ];
   summary.addRow(headers);
   summary.columns = headers.map((_, i) => ({
-    width: [16, 27, 20, 23, 15, 14, 15, 15, 18, 18, 18, 20, 16, 18, 22, 20][i],
+    width: [16, 27, 20, 23, 15, 14, 15, 15, 18, 18, 18, 20, 16, 18, 22, 20, 24][
+      i
+    ],
   }));
   const detailHeaders = [
     "Employee ID",
@@ -91,6 +94,7 @@ export function payrollWorkbook(month: string, report: PayrollReview) {
       row.payment?.method || "",
       row.payment?.reference || "",
       row.payment?.recordedBy || "",
+      row.firm || "—",
     ]);
     if (!c) continue;
     gross += c.gross;
@@ -178,7 +182,7 @@ export function salarySlipHtml(
     .join("");
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>Clockdesk salary slip</title><style>
   @page{size:A4;margin:15mm}*{box-sizing:border-box}html,body{background:#fff}body{font:13px Arial,sans-serif;color:#152b2d;margin:0}h1{font-size:25px;margin:0 0 6px}h2{font-size:15px;margin:20px 0 9px}.header{padding:15px;background:#103435;color:white;border-radius:8px}.header p{margin:4px 0}.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 20px;padding:12px 0}.field{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid #dbe4e4;padding:6px 0}.field span{color:#4d6263;font-size:11px}.field strong{text-align:right;overflow-wrap:anywhere;font-weight:600}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{text-align:left;border-bottom:1px solid #dbe4e4;padding:9px 7px;overflow-wrap:anywhere}th{background:#eaf3f2;font-size:11px}tr{break-inside:avoid}thead{display:table-header-group}.number{text-align:right}.totals{margin-top:17px;padding:12px;border:1px solid #c8dfdb;border-radius:5px;break-inside:avoid}.net{font-size:18px;color:#0b6b60}.draft{margin-top:15px;padding:9px;background:#fff0d6;font-size:12px}.foot{margin-top:20px;color:#53696b;font-size:10px}</style></head><body>
-  <div class="header"><div>Clockdesk · Payroll</div><h1>${escape(slip.status)}</h1><p>${escape(slip.subtitle)}</p></div>
+  <div class="header"><div style="font-size:16px;font-weight:bold">${escape(slip.firm)}</div><div>Clockdesk · Payroll</div><h1>${escape(slip.status)}</h1><p>${escape(slip.subtitle)}</p></div>
   <h2>Employee and payment details</h2><div class="grid">${fields(slip.metadata)}</div>
   <h2>Attendance summary</h2><div class="grid">${fields(slip.attendance)}</div>
   <h2>Earnings and deductions</h2><table><thead><tr><th>Item</th><th>Type</th><th>Calculation</th><th class="number">Amount</th></tr></thead><tbody>${lines}</tbody></table>

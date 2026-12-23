@@ -242,6 +242,24 @@ async function call(op, x = {}) {
     await click("View details for Asha Rao (T101)");
     await t.getByRole("heading", { name: "Employee details" }).waitFor();
     await snap("Employee-profile");
+    await click("Firms");
+    await click("Add firm");
+    await t.getByLabel("Firm name").fill("Synthetic Firm");
+    await click("Add firm");
+    await t.getByText("Synthetic Firm", { exact: true }).waitFor();
+    await t.getByRole("button", { name: "Edit firm Synthetic Firm" }).click();
+    await t.getByLabel("Firm name").fill("Example Consulting");
+    await click("Save changes");
+    await t.getByText("Example Consulting", { exact: true }).waitFor();
+    await snap("Firms");
+    await click("Employees");
+    await click("View details for Asha Rao (T101)");
+    await click("Edit employee");
+    await t
+      .getByLabel("Firm", { exact: true })
+      .selectOption({ label: "Example Consulting" });
+    await click("Save changes");
+    await t.getByText("Example Consulting", { exact: true }).waitFor();
     await click("Attendance");
     const attendance = t.getByRole("table", { name: "Daily attendance" });
     const todayRow = attendance.locator('tr[data-date="' + day + '"]');
@@ -255,6 +273,10 @@ async function call(op, x = {}) {
       await t.getByLabel("Attendance month").fill(day.slice(0, 7));
       await todayRow.waitFor();
     }
+    await t.getByRole("heading", { name: "Overtime & undertime" }).waitFor();
+    await t
+      .getByRole("img", { name: "Daily overtime and undertime comparison" })
+      .waitFor();
     await snap("Employee-details");
     await click("Back to employee profile");
     await click("Personal details");
@@ -367,6 +389,26 @@ async function call(op, x = {}) {
       .getByRole("heading", { name: "Draft salary calculation" })
       .waitFor();
     await document.getByText("₹42,500.00", { exact: true }).waitFor();
+    await document.getByText("Example Consulting", { exact: true }).waitFor();
+    await slipPreview.getByLabel("Final net amount (₹)").fill("43000");
+    await slipPreview
+      .getByLabel("Override reason")
+      .fill("Synthetic final amount");
+    await slipPreview
+      .getByRole("button", { name: "Save final amount" })
+      .click();
+    await document.getByText("₹43,000.00", { exact: true }).last().waitFor();
+    await document
+      .getByText("Final pay adjustment · Synthetic final amount", {
+        exact: true,
+      })
+      .waitFor();
+    await snap("Editable-payslip");
+    await slipPreview
+      .getByRole("button", { name: "Restore calculated salary" })
+      .click();
+    await document.getByText("₹42,500.00", { exact: true }).waitFor();
+
     await document
       .getByText(
         "Draft calculation. Payroll has not been approved and amounts may change.",
@@ -381,6 +423,9 @@ async function call(op, x = {}) {
     await snap("Salary-slip-draft-preview");
     await click("Back to salary details");
     await t.getByRole("heading", { name: "Employee salary details" }).waitFor();
+    await t.getByLabel("Extra earning (₹)").fill("999");
+    await click("Preview salary slip");
+    await click("Back to salary details");
     if ((await t.getByLabel("Extra earning (₹)").inputValue()) !== "999")
       throw Error("Preview must retain unsaved form input when returning");
     await t.getByLabel("Extra earning (₹)").fill("1000");
@@ -675,6 +720,7 @@ async function call(op, x = {}) {
     for (const pageName of [
       "Today",
       "Employees",
+      "Firms",
       "Virtual IDs",
       "Schedule",
       "Leave",

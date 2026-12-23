@@ -1,4 +1,5 @@
-import { ATTENDANCE_LABELS, duration, pretty } from "./Attendance";
+import { attendanceLabel, duration, pretty } from "./Attendance";
+import { TimeBalanceStats } from "./TimeBalanceStats";
 import { Card } from "./components/ui";
 import type { AttendanceDay } from "./employeeData";
 
@@ -59,6 +60,7 @@ export function EmployeeAttendance({ rows }: { rows: AttendanceDay[] }) {
           </div>
         ))}
       </dl>
+      <TimeBalanceStats rows={rows} />
       <Card className="p-0">
         <div className="overflow-x-auto">
           <table className="w-full" aria-label="Daily attendance">
@@ -72,6 +74,7 @@ export function EmployeeAttendance({ rows }: { rows: AttendanceDay[] }) {
                   "Breaks",
                   "Net work",
                   "Overtime",
+                  "Undertime",
                 ].map((column) => (
                   <th key={column} scope="col">
                     {column}
@@ -90,7 +93,7 @@ export function EmployeeAttendance({ rows }: { rows: AttendanceDay[] }) {
                       <span className={"pill " + row.status}>
                         {row.leaveType
                           ? row.leaveType + " leave"
-                          : (ATTENDANCE_LABELS[row.status] ?? row.status)}
+                          : attendanceLabel(row)}
                       </span>
                       {row.holiday && (
                         <p className="mt-1 text-xs">{row.holiday}</p>
@@ -114,6 +117,11 @@ export function EmployeeAttendance({ rows }: { rows: AttendanceDay[] }) {
                         actual={row.outDate}
                         day={row.date}
                       />
+                      {row.early > 0 && (
+                        <p className="mt-1 text-xs text-amber-700">
+                          {row.early}m early
+                        </p>
+                      )}
                     </td>
                     <td>
                       {row.breaks.length ? (
@@ -141,6 +149,7 @@ export function EmployeeAttendance({ rows }: { rows: AttendanceDay[] }) {
                     </td>
                     <td>{row.departure ? duration(row.worked) : "—"}</td>
                     <td>{row.departure ? duration(row.overtime) : "—"}</td>
+                    <td>{row.departure ? duration(row.undertime) : "—"}</td>
                   </tr>
                 ))}
             </tbody>

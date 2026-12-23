@@ -7,6 +7,7 @@ import type {
   ReviewFilter,
   ReviewRow,
 } from "../shared/monthReview";
+import { TimeBalanceStats } from "./TimeBalanceStats";
 import { duration } from "./Attendance";
 import { ReviewAssistant, type MonthAssistant } from "./ReviewAssistant";
 import { ReviewRows } from "./ReviewRows";
@@ -158,6 +159,7 @@ export function MonthEndReview({
               </p>
             )}
           </div>
+          <TimeBalanceStats rows={review.rows} />
           <ReviewAssistant
             key={key}
             scope={scope}

@@ -4,6 +4,8 @@ export type Employee = {
   id: string;
   name: string;
   department: string;
+  firmId: string;
+  firm: string;
   shift: string;
   phone: string;
   joined: string;
@@ -43,6 +45,9 @@ export type AttendanceDay = {
   worked: number;
   overtime: number;
   late: number;
+  early: number;
+  undertime: number;
+  scheduledMinutes: number;
   breakMinutes: number;
   excessMinutes: number;
   breaks: { seq: number; started: string; finished: string | null }[];
@@ -51,7 +56,7 @@ export type AttendanceDay = {
 };
 
 export function employeeMatches(employee: Employee, search: string) {
-  return [employee.name, employee.id, employee.department]
+  return [employee.name, employee.id, employee.department, employee.firm]
     .join(" ")
     .toLowerCase()
     .includes(search.trim().toLowerCase());

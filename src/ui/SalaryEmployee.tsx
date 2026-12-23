@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Eye } from "lucide-react";
+import { FinalPayOverride, type NetOverrideInput } from "./FinalPayOverride";
 import { DailySalaryBreakdown } from "./DailySalaryBreakdown";
 import { PayrollPayment } from "./PayrollPayment";
 import { currency, toPaise } from "./SalaryPlanForm";
@@ -25,6 +26,7 @@ export function SalaryEmployee({
   clearPayment,
   assign,
   adjust,
+  netOverride,
 }: {
   employee: PayrollEmployee;
   plans: SalaryPlan[];
@@ -36,6 +38,7 @@ export function SalaryEmployee({
   clearPayment: (reason: string) => Promise<boolean>;
   assign: (value: SalaryAssignment) => Promise<boolean>;
   adjust: (value: Adjustment) => Promise<boolean>;
+  netOverride: (value: NetOverrideInput) => Promise<boolean>;
 }) {
   const [grade, setGrade] = useState(employee.assignment?.grade ?? "");
   const [override, setOverride] = useState(
@@ -80,6 +83,7 @@ export function SalaryEmployee({
             <h2>
               {employee.name} · {employee.id}
             </h2>
+            <p>{employee.firm || "Firm not recorded"}</p>
             <p>
               {employee.assignment
                 ? "Assigned to " +
@@ -187,6 +191,14 @@ export function SalaryEmployee({
               </Card>
             ))}
           </div>
+          {!locked && (
+            <FinalPayOverride
+              employee={employee}
+              month={month}
+              busy={busy}
+              save={netOverride}
+            />
+          )}
           {locked && (
             <PayrollPayment
               employee={employee}

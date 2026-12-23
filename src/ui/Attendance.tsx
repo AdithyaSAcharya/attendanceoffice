@@ -1,4 +1,5 @@
 import { Register } from "./Office";
+import { TimeBalanceStats } from "./TimeBalanceStats";
 import React, { useState } from "react";
 import {
   Users,
@@ -32,6 +33,19 @@ export const ATTENDANCE_LABELS: Record<string, string> = {
   Off: "Day off",
   Absent: "Absent",
 };
+export function attendanceLabel(
+  row: { status: string; late?: number; early?: number },
+  today = false,
+) {
+  if (row.status !== "Complete")
+    return ATTENDANCE_LABELS[row.status] ?? row.status;
+  const flags = [row.late ? "LA" : "", row.early ? "EL" : ""].filter(Boolean);
+  return flags.length
+    ? "Present · " + flags.join(" · ")
+    : today
+      ? "Checked out"
+      : "Present";
+}
 export function Person({ x }: any) {
   return (
     <div className="person-cell flex gap-3 items-center">
@@ -89,7 +103,8 @@ export function Attendance({
         state === x.status ||
         (state === "Complete" && x.departure) ||
         (state === "Holiday" && x.holiday && x.arrival) ||
-        (state === "Late" && x.late > 0)) &&
+        (state === "Late" && x.late > 0) ||
+        (state === "Early" && x.early > 0)) &&
       [x.name, x.department, x.id]
         .join(" ")
         .toLowerCase()
@@ -249,6 +264,7 @@ export function Attendance({
           </button>
         ))}
       </div>
+      {report && data.length > 0 && <TimeBalanceStats rows={data} />}
       {report && filter.period === "Monthly" && data.length > 0 && (
         <Register rows={data} day={filter.day} />
       )}
@@ -310,6 +326,7 @@ export function Attendance({
                 ))}
                 <option value="Holiday">Worked on holiday</option>
                 <option value="Late">Late arrivals</option>
+                <option value="Early">Early leaves</option>
               </NativeSelect>
             </>
           )}
@@ -332,6 +349,7 @@ export function Attendance({
                         "Late",
                         "Early",
                         "Overtime",
+                        "Undertime",
                         "Source",
                         "",
                       ]
@@ -352,20 +370,19 @@ export function Attendance({
                       {report && <td>{pretty(x.date)}</td>}
                       <td>
                         <Person x={x} />
-                        {x.overnight && (
+                        {x.shiftStart && (
                           <p className="text-xs mt-1">
                             {!report && x.date !== dateKey()
                               ? pretty(x.date) + " · "
                               : ""}
-                            {x.shiftStart} – {x.shiftEnd} · next day
+                            {x.shiftStart} – {x.shiftEnd}
+                            {x.overnight ? " · next day" : ""}
                           </p>
                         )}
                       </td>
                       <td>
                         <span className={"pill " + x.status}>
-                          {x.status === "Complete"
-                            ? "Checked out"
-                            : ATTENDANCE_LABELS[x.status]}
+                          {attendanceLabel(x, !report)}
                         </span>
                         {x.holiday && (
                           <p className="text-xs mt-1 text-teal-700 dark:text-teal-300">
@@ -389,6 +406,11 @@ export function Attendance({
                         {x.departure || "—"}
                         {x.outDate && x.outDate !== x.date && (
                           <p className="text-xs">{pretty(x.outDate)}</p>
+                        )}
+                        {!report && x.early > 0 && (
+                          <p className="text-amber-700 text-xs">
+                            {x.early}m early
+                          </p>
                         )}
                       </td>
                       <td>
@@ -422,6 +444,7 @@ export function Attendance({
                           <td>{x.late}m</td>
                           <td>{x.early}m</td>
                           <td>{x.overtime}m</td>
+                          <td>{x.undertime}m</td>
                           <td>{x.source}</td>
                         </>
                       )}

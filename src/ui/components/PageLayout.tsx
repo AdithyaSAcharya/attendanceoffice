@@ -22,6 +22,15 @@ export const pageGuides: Record<string, Guide> = {
       "Enroll fingerprints and manage employment status",
     ],
   },
+  Firms: {
+    description:
+      "Maintain employer names and see which employees belong to each firm.",
+    actions: [
+      "Create or update a firm's name",
+      "Assign a firm from each employee's profile",
+      "Use the firm heading on salary slips",
+    ],
+  },
   "Virtual IDs": {
     description: "Manage employee identification cards in one place.",
     actions: [
@@ -52,7 +61,7 @@ export const pageGuides: Record<string, Guide> = {
       "Review historical attendance and generate records for the office.",
     actions: [
       "Choose daily, weekly or monthly attendance",
-      "Filter by employee or department",
+      "Filter by employee or department and compare overtime and undertime",
       "Export Excel or CSV and correct attendance",
     ],
   },
@@ -160,6 +169,14 @@ export const detailGuides: Record<string, Guide> = {
       "Set start and end times",
       "Use an earlier end time for overnight shifts",
       "Choose weekly days off",
+    ],
+  },
+  firm: {
+    description:
+      "Set the employer name used in employee records and new salary slips.",
+    actions: [
+      "Enter the firm's name",
+      "Save and assign the firm from employee profiles",
     ],
   },
   department: {

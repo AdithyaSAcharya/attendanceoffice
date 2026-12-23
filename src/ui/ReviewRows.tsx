@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ATTENDANCE_LABELS, Person, pretty } from "./Attendance";
+import { attendanceLabel, Person, pretty } from "./Attendance";
 import { Button, Card, Input, NativeSelect } from "./components/ui";
 import {
   REVIEW_FILTERS,
@@ -144,7 +144,7 @@ export function ReviewRows({
                         {issue ||
                           (row.leaveType
                             ? row.leaveType + " leave"
-                            : (ATTENDANCE_LABELS[row.status] ?? row.status))}
+                            : attendanceLabel(row))}
                       </span>
                       {row.flags
                         .filter(

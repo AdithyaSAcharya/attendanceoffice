@@ -1,4 +1,5 @@
 import { ATTENDANCE_LABELS, pretty } from "./Attendance";
+import { codes } from "../shared/domain";
 import { Card } from "./components/ui";
 import { currency } from "./SalaryPlanForm";
 import {
@@ -107,14 +108,19 @@ export function DailySalaryBreakdown({
                             "pill " +
                             (day.status.endsWith(" leave")
                               ? "Leave"
-                              : day.status === "Holiday work"
+                              : day.status === "Holiday work" ||
+                                  day.status.startsWith("P-")
                                 ? "Complete"
                                 : day.status === "Holiday"
                                   ? "Off"
                                   : day.status)
                           }
                         >
-                          {ATTENDANCE_LABELS[day.status] ?? day.status}
+                          {day.status === "Complete"
+                            ? "Present"
+                            : (codes[day.status] ??
+                              ATTENDANCE_LABELS[day.status] ??
+                              day.status)}
                         </span>
                       </td>
                       <td>{currency(day.base)}</td>

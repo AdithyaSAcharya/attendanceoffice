@@ -62,6 +62,7 @@ else
       record,
       get,
       roster,
+      firmAt,
       report,
       payrollAttendance,
     } = open(
@@ -70,7 +71,13 @@ else
         demo ? "training.sqlite" : "attendance.sqlite",
       ),
     );
-    const payroll = payrollStore({ all, run, roster, payrollAttendance });
+    const payroll = payrollStore({
+      all,
+      run,
+      roster,
+      firmAt,
+      payrollAttendance,
+    });
     const scanner: FingerprintProvider = demo
       ? new Synthetic()
       : new Windows(join(process.resourcesPath, "scanner", "reader.exe"));
@@ -644,6 +651,23 @@ else
             );
           })();
           break;
+        case "salaryNetOverride":
+          db.transaction(() => {
+            payroll.setNetOverride(r);
+            log(
+              r.id,
+              today,
+              (r.net === null
+                ? "Cleared final net override: "
+                : "Final net set to INR " + (r.net / 100).toFixed(2) + ": ") +
+                r.reason,
+              "Final pay override · " + r.month,
+              operator,
+              account,
+              "Manual",
+            );
+          })();
+          break;
         case "salaryAdjust":
           db.transaction(() => {
             payroll.adjust(r);
@@ -727,6 +751,7 @@ else
             backup: daily(),
             externalStatus,
             ...dashboard(),
+            firms: all("SELECT * FROM firms ORDER BY name"),
             departments: all("SELECT * FROM departments"),
             shifts: all("SELECT * FROM shifts"),
             holidays: all("SELECT * FROM holidays ORDER BY day"),
@@ -744,15 +769,42 @@ else
               .length
           )
             throw Error("Check the employee ID or use Edit");
-          updateRoster(
-            "INSERT INTO employees VALUES(?,?,?,?,?,1,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,phone=excluded.phone,department=excluded.department,shift=excluded.shift",
-            r.id,
-            r.name,
-            r.phone,
-            r.department,
-            r.shift,
-            r.joined ?? today,
-          );
+          db.transaction(() => {
+            const previousFirm = roster().find(
+              (employee) => employee.id === r.id,
+            )?.firmId;
+            const firmId = r.firmId ?? previousFirm ?? "main";
+            if (!all("SELECT id FROM firms WHERE id=?", firmId).length)
+              throw Error("Choose an existing firm");
+            updateRoster(
+              "INSERT INTO employees VALUES(?,?,?,?,?,1,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,phone=excluded.phone,department=excluded.department,shift=excluded.shift",
+              r.id,
+              r.name,
+              r.phone,
+              r.department,
+              r.shift,
+              r.joined ?? today,
+            );
+            if (!r.editing || previousFirm !== firmId) {
+              run(
+                "INSERT INTO firm_assignments VALUES(?,?,?) ON CONFLICT(id,effective) DO UPDATE SET firmId=excluded.firmId",
+                r.id,
+                r.editing ? today : (r.joined ?? today),
+                firmId,
+              );
+              if (r.editing || r.firmId)
+                log(
+                  r.id,
+                  today,
+                  "Firm assigned: " +
+                    all("SELECT name FROM firms WHERE id=?", firmId)[0].name,
+                  "Firm assigned",
+                  operator,
+                  account,
+                  "Manual",
+                );
+            }
+          })();
           break;
         case "archive":
         case "activate":
@@ -776,6 +828,58 @@ else
           db.transaction(() =>
             removeFinger(r.id, "Removed by administrator"),
           )();
+          break;
+        case "firm":
+          db.transaction(() => {
+            const firmId = r.id ?? randomBytes(8).toString("hex");
+            if (r.id && !all("SELECT id FROM firms WHERE id=?", r.id).length)
+              throw Error("Firm not found");
+            if (
+              all(
+                "SELECT id FROM firms WHERE name=? COLLATE NOCASE AND id<>?",
+                r.name,
+                firmId,
+              ).length
+            )
+              throw Error("This firm already exists");
+            run(
+              "INSERT INTO firms VALUES(?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name",
+              firmId,
+              r.name,
+            );
+            log(
+              "",
+              today,
+              r.name,
+              r.id ? "Firm renamed" : "Firm created",
+              operator,
+              account,
+              "Manual",
+            );
+          })();
+          break;
+        case "deleteFirm":
+          db.transaction(() => {
+            if (
+              r.id === "main" ||
+              all("SELECT id FROM firm_assignments WHERE firmId=?", r.id).length
+            )
+              throw Error(
+                "Keep the default firm and firms with employee history",
+              );
+            const firm = all("SELECT name FROM firms WHERE id=?", r.id)[0];
+            if (!firm) throw Error("Firm not found");
+            run("DELETE FROM firms WHERE id=?", r.id);
+            log(
+              "",
+              today,
+              firm.name,
+              "Firm removed",
+              operator,
+              account,
+              "Manual",
+            );
+          })();
           break;
         case "department":
           run("INSERT OR IGNORE INTO departments VALUES(?)", r.name);
@@ -892,6 +996,7 @@ else
               "Late (min)",
               "Early (min)",
               "Overtime (min)",
+              "Undertime (min)",
             ]);
             for (const id of new Set(rows.map((x) => x.id))) {
               const group = rows.filter((x) => x.id === id);
@@ -908,9 +1013,9 @@ else
                 group.reduce((sum, x) => sum + x.breakMinutes, 0),
                 group.reduce((sum, x) => sum + x.excessMinutes, 0),
                 group.reduce((sum, x) => sum + x.breakCount, 0),
-                ...(["worked", "late", "early", "overtime"] as const).map((k) =>
-                  group.reduce((v, x) => v + x[k], 0),
-                ),
+                ...(
+                  ["worked", "late", "early", "overtime", "undertime"] as const
+                ).map((k) => group.reduce((v, x) => v + x[k], 0)),
               ]);
             }
             summary.columns.forEach((c) => (c.width = 21));
@@ -999,7 +1104,7 @@ else
           try {
             if (
               copy.pragma("integrity_check", { simple: true }) !== "ok" ||
-              ![1, 2, 3, 4, 5, 6, 7, 8, 9].includes(
+              ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(
                 Number(copy.pragma("user_version", { simple: true })),
               ) ||
               (copy.pragma("foreign_key_check") as unknown[]).length > 0 ||
@@ -1049,10 +1154,22 @@ else
               "employee_virtual_ids",
               "payroll_approvals",
               "payroll_payments",
+              "firms",
+              "firm_assignments",
+              "salary_net_overrides",
             ];
             db.transaction(() => {
               for (const t of [...tables].reverse()) run("DELETE FROM " + t);
               for (const t of tables) {
+                if (
+                  [
+                    "firms",
+                    "firm_assignments",
+                    "salary_net_overrides",
+                  ].includes(t) &&
+                  Number(copy.pragma("user_version", { simple: true })) < 10
+                )
+                  continue;
                 if (
                   ["payroll_approvals", "payroll_payments"].includes(t) &&
                   Number(copy.pragma("user_version", { simple: true })) < 9

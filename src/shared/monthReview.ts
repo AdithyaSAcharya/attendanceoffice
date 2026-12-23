@@ -6,6 +6,8 @@ export const REVIEW_FILTERS = [
   "breakReturn",
   "excessBreak",
   "late",
+  "early",
+  "undertime",
   "absent",
   "leave",
   "all",
@@ -21,6 +23,8 @@ export const REVIEW_LABELS: Record<ReviewFilter, string> = {
   breakReturn: "Overdue lunch returns",
   excessBreak: "Over break allowance",
   late: "Late arrivals",
+  early: "Early leaves",
+  undertime: "Undertime",
   absent: "Absences",
   leave: "Approved leave",
   all: "All attendance dates",
@@ -42,6 +46,8 @@ export type ReviewDay = {
   leaveType: string;
   holiday: string;
   late: number;
+  early: number;
+  undertime: number;
   worked: number;
   overtime: number;
   returnDue: number;
@@ -63,6 +69,8 @@ export function reviewFlags(day: ReviewDay, now: Date): ReviewFilter[] {
     flags.push("attention");
   if (day.excessMinutes > 0) flags.push("excessBreak");
   if (day.late > 0) flags.push("late");
+  if (day.early > 0) flags.push("early");
+  if (day.undertime > 0) flags.push("undertime");
   if (day.status === "Absent") flags.push("absent");
   if (day.leaveType) flags.push("leave");
   return flags;

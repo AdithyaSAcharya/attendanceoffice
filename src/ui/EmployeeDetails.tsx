@@ -140,6 +140,7 @@ export function EmployeeDetails({
     .map((day) => WEEKDAYS[Number(day)])
     .join(", ");
   const fields = [
+    ["Firm", employee.firm || "—"],
     ["Shift", employee.shift + " · " + schedule],
     ["Weekly days off", daysOff || "None"],
     ["Start date", pretty(employee.joined)],

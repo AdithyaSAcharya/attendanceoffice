@@ -72,6 +72,13 @@ export const request = z.discriminatedUnion("op", [
     rate: moneySchema.nullable(),
   }),
   z.object({
+    op: z.literal("salaryNetOverride"),
+    id,
+    month: monthSchema,
+    net: moneySchema.nullable(),
+    reason: name,
+  }),
+  z.object({
     op: z.literal("salaryAdjust"),
     id,
     month: monthSchema,
@@ -105,6 +112,7 @@ export const request = z.discriminatedUnion("op", [
     phone: z.union([z.literal(""), z.string().regex(/^\d{8,15}$/)]),
     department: name,
     shift: name,
+    firmId: id.optional(),
   }),
   z.object({
     op: z.literal("manual"),
@@ -160,6 +168,8 @@ export const request = z.discriminatedUnion("op", [
   z.object({ op: z.literal("enroll"), id }),
   z.object({ op: z.enum(["archive", "activate", "remove"]), id }),
   z.object({ op: z.literal("department"), name }),
+  z.object({ op: z.literal("firm"), id: id.optional(), name }),
+  z.object({ op: z.literal("deleteFirm"), id }),
   z.object({
     op: z.literal("shift"),
     name,
@@ -299,6 +309,9 @@ export function punch(
 
 export const codes: Record<string, string> = {
   P: "Present",
+  "P-LA": "Present · late arrival",
+  "P-EL": "Present · early leave",
+  "P-LA-EL": "Present · late arrival and early leave",
   A: "Absent",
   L: "Leave",
   H: "Holiday",

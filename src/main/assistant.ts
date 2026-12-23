@@ -165,6 +165,8 @@ const KEYWORDS: [RegExp, ReviewFilter][] = [
     /(?:long|excess|over).*(?:lunch|break)|(?:lunch|break).*allowance/i,
     "excessBreak",
   ],
+  [/\bearly\b/i, "early"],
+  [/\bundertime\b|shortfall/i, "undertime"],
   [/\blate(?:ness)?\b/i, "late"],
   [/\babsen(?:t|ce)|no.?show/i, "absent"],
   [/\bleave\b|\bvacation\b/i, "leave"],

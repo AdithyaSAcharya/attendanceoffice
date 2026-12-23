@@ -103,15 +103,17 @@ export function Register({ rows, day }: any) {
                         "block rounded py-1 text-xs font-semibold min-w-7 " +
                         (v === "P"
                           ? "bg-teal-100 text-teal-900"
-                          : v === "A"
-                            ? "bg-red-100 text-red-900"
-                            : v === "L"
-                              ? "bg-blue-100 text-blue-900"
-                              : v === "HD" || v === "S"
-                                ? "bg-amber-100 text-amber-900"
-                                : v
-                                  ? "bg-slate-100 text-slate-700"
-                                  : "")
+                          : v.startsWith("P-")
+                            ? "bg-amber-100 text-amber-900"
+                            : v === "A"
+                              ? "bg-red-100 text-red-900"
+                              : v === "L"
+                                ? "bg-blue-100 text-blue-900"
+                                : v === "HD" || v === "S"
+                                  ? "bg-amber-100 text-amber-900"
+                                  : v
+                                    ? "bg-slate-100 text-slate-700"
+                                    : "")
                       }
                     >
                       {v}

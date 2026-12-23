@@ -82,6 +82,12 @@ export type Adjustment = {
   deduction: number;
   reason: string;
 };
+export type NetOverride = {
+  id: string;
+  month: string;
+  net: number;
+  reason: string;
+};
 export type PayLine = {
   name: string;
   kind: "earning" | "deduction";
@@ -159,6 +165,7 @@ export function calculatePay(
   assignment: SalaryAssignment,
   facts: PayrollFacts,
   adjustment?: Adjustment,
+  netOverride?: NetOverride,
 ): PayCalculation {
   const rate = assignment.rate ?? plan.rate;
   const quantity = baseQuantities(facts)[plan.basis];
@@ -199,12 +206,28 @@ export function calculatePay(
       });
     }
   }
-  const gross = lines
+  let gross = lines
     .filter((item) => item.kind === "earning")
     .reduce((sum, item) => sum + item.amount, 0);
-  const deductions = lines
+  let deductions = lines
     .filter((item) => item.kind === "deduction")
     .reduce((sum, item) => sum + item.amount, 0);
+  if (netOverride) {
+    const difference = netOverride.net - (gross - deductions);
+    if (difference) {
+      const amount = Math.abs(difference);
+      lines.push({
+        name: "Final pay adjustment · " + netOverride.reason,
+        kind: difference > 0 ? "earning" : "deduction",
+        basis: "Final net salary override",
+        rate: amount,
+        quantity: 1,
+        amount,
+      });
+      if (difference > 0) gross += amount;
+      else deductions += amount;
+    }
+  }
   return { lines, gross, deductions, net: gross - deductions };
 }
 export type PayrollDayFacts = {
@@ -349,6 +372,7 @@ export type PayrollEmployee = {
   id: string;
   name: string;
   department: string;
+  firm?: string;
   active: number;
   assignment?: SalaryAssignment;
   facts: PayrollFacts;
@@ -356,6 +380,7 @@ export type PayrollEmployee = {
   dailyBreakdown?: DailyPayBreakdown;
   dailyBreakdownReconstructed?: boolean;
   adjustment?: Adjustment;
+  netOverride?: NetOverride;
   payment?: PayrollPayment;
 };
 export const paymentMethods = [
@@ -396,6 +421,10 @@ export function paymentStatus(employee: PayrollEmployee, approved: boolean) {
 export function hasPayrollActivity(employee: PayrollEmployee) {
   return (
     employee.facts.activeDays > 0 ||
-    Boolean(employee.adjustment?.earning || employee.adjustment?.deduction)
+    Boolean(
+      employee.adjustment?.earning ||
+      employee.adjustment?.deduction ||
+      employee.netOverride,
+    )
   );
 }

@@ -13,7 +13,7 @@ import {
 } from "../shared/domain";
 export function open(path: string) {
   const db = new Database(path);
-  if (Number(db.pragma("user_version", { simple: true })) > 9)
+  if (Number(db.pragma("user_version", { simple: true })) > 10)
     throw Error("Newer database");
   db.pragma("secure_delete=ON");
   // Older CHECK constraints reject both overnight shift definitions and next-day punches.
@@ -53,7 +53,14 @@ export function open(path: string) {
   }
   db.exec(schema);
   db.pragma("temp_store=MEMORY");
+  function ensureFirmAssignments() {
+    run("INSERT OR IGNORE INTO firms VALUES('main','Main Office')");
+    run(
+      "INSERT OR IGNORE INTO firm_assignments SELECT id,joined,'main' FROM employees e WHERE NOT EXISTS (SELECT 1 FROM firm_assignments f WHERE f.id=e.id)",
+    );
+  }
   function snapshot(initial = false) {
+    ensureFirmAssignments();
     run(
       `INSERT OR REPLACE INTO assignments SELECT e.id, ${initial ? "e.joined" : "?"},e.active,e.name,e.department,s.start,s.end,s.off FROM employees e JOIN shifts s ON e.shift=s.name ${initial ? "WHERE NOT EXISTS(SELECT 1 FROM assignments a WHERE a.id=e.id)" : ""}`,
       ...(initial ? [] : [dateKey()]),
@@ -75,8 +82,16 @@ export function open(path: string) {
   }
   function roster() {
     return all(
-      "SELECT e.*,s.start,s.end,s.off,EXISTS(SELECT 1 FROM fingers f WHERE f.id=e.id) enrolled FROM employees e JOIN shifts s ON s.name=e.shift ORDER BY e.name",
+      "SELECT e.*,s.start,s.end,s.off,EXISTS(SELECT 1 FROM fingers f WHERE f.id=e.id) enrolled,coalesce(fa.firmId,'main') firmId,coalesce(fm.name,(SELECT name FROM firms WHERE id='main')) firm FROM employees e JOIN shifts s ON s.name=e.shift LEFT JOIN firm_assignments fa ON fa.id=e.id AND fa.effective=(SELECT max(b.effective) FROM firm_assignments b WHERE b.id=e.id AND b.effective<=?) LEFT JOIN firms fm ON fm.id=fa.firmId ORDER BY e.name",
+      dateKey(),
     );
+  }
+  function firmAt(id: string, day: string): string | undefined {
+    return all(
+      "SELECT f.name FROM firm_assignments a JOIN firms f ON f.id=a.firmId WHERE a.id=? AND a.effective<=? ORDER BY a.effective DESC LIMIT 1",
+      id,
+      day,
+    )[0]?.name;
   }
   function rest(e: any, day: string) {
     return Number(
@@ -555,13 +570,23 @@ export function open(path: string) {
                         )
                       ? "Pending"
                       : "Absent";
+          const shiftMinutes =
+            (minutes(plan.end) - minutes(plan.start) + 1440) % 1440;
+          const scheduledMinutes = off
+            ? 0
+            : Math.max(0, shiftMinutes - rule.allowance);
+          const undertime =
+            a?.departure && !off
+              ? Math.max(0, scheduledMinutes - stats.worked)
+              : 0;
           const code = {
             Leave: "L",
             Lunch: "O",
             Open: "O",
             Half: "HD",
             Short: "S",
-            Complete: "P",
+            Complete:
+              "P" + (stats.late ? "-LA" : "") + (stats.early ? "-EL" : ""),
             Absent: "A",
             Pending: "…",
             Off: holiday ? "H" : "WO",
@@ -594,6 +619,8 @@ export function open(path: string) {
               arrival: a?.arrival || "",
               departure: a?.departure || "",
               ...stats,
+              scheduledMinutes,
+              undertime,
               source: a?.source || "",
               holiday: a
                 ? (a.holiday ?? (a.rest ? holiday : "")) || ""
@@ -722,7 +749,9 @@ export function open(path: string) {
             : "Holiday"
           : row?.status === "Leave"
             ? row.leaveType + " leave"
-            : (row?.status ?? (off ? "Off" : "No record"));
+            : row?.status === "Complete" && row.code !== "P"
+              ? row.code
+              : (row?.status ?? (off ? "Off" : "No record"));
         summary.days.push({ date: day, status, facts: fact });
         for (const key of Object.keys(fact) as (keyof PayrollFacts)[])
           summary.facts[key] += fact[key];
@@ -873,6 +902,7 @@ export function open(path: string) {
     record,
     get,
     roster,
+    firmAt,
     report,
     payrollFacts,
     payrollAttendance,

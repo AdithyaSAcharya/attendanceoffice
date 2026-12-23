@@ -52,6 +52,7 @@ export function makeSalarySlip(
     ["Overtime hours", (facts.overtimeMinutes / 60).toFixed(2)],
   ];
   return {
+    firm: employee.firm || "Firm not recorded",
     status,
     subtitle: month + " · " + employee.name,
     metadata,

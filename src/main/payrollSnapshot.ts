@@ -82,6 +82,7 @@ const employee = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   department: z.string(),
+  firm: z.string().optional(),
   active: z.number().int().min(0).max(1),
   assignment: z.object({
     id: z.string(),
@@ -92,6 +93,14 @@ const employee = z.object({
   facts,
   calculation,
   dailyBreakdown: dailyBreakdown.optional(),
+  netOverride: z
+    .object({
+      id: z.string(),
+      month: monthSchema,
+      net: money,
+      reason: z.string(),
+    })
+    .optional(),
   adjustment: z
     .object({
       id: z.string(),
@@ -116,7 +125,10 @@ const snapshot = z
           item.id === item.assignment.id &&
           value.plans.some((plan) => plan.grade === item.assignment.grade) &&
           (!item.dailyBreakdown ||
-            breakdownMatches(item.calculation, item.dailyBreakdown)),
+            breakdownMatches(item.calculation, item.dailyBreakdown)) &&
+          (!item.netOverride ||
+            (item.netOverride.id === item.id &&
+              item.netOverride.net === item.calculation.net)),
       ),
   );
 

@@ -607,7 +607,7 @@ test("v1 upgrade retains punches, shifts and audit across restart", () => {
       const { db, report, all } = open(file);
       assert.equal(report("2024-01-02", "Daily")[0].late, 12);
       assert.equal(all("SELECT * FROM audit").length, 1);
-      assert.equal(db.pragma("user_version", { simple: true }), 9);
+      assert.equal(db.pragma("user_version", { simple: true }), 10);
       db.close();
     }
   } finally {
@@ -735,7 +735,7 @@ test("v3 constraint upgrade retains prior attendance and holiday links", () => {
           /inDate TEXT[^;]*;/,
           "PRIMARY KEY(day,id),CHECK(departure IS NULL OR departure>arrival));",
         )
-        .replace("user_version=9", "user_version=3"),
+        .replace("user_version=10", "user_version=3"),
     );
     old.exec(
       "INSERT INTO employees VALUES('N','Test','','General','Standard',1,'2024-01-01');INSERT INTO attendance VALUES('N','2024-01-01','09:00','17:00','09:00','18:00',1,'Manual');INSERT INTO holiday_work VALUES('2024-01-01','N','Test day')",
@@ -779,7 +779,7 @@ test("Lunch across midnight preserves lateness and excludes breaks from work", (
     const row = s.report("2024-02-01", "Daily")[0];
     assert.deepEqual(
       [row.worked, row.breakMinutes, row.late, row.code],
-      [488, 40, 12, "P"],
+      [488, 40, 12, "P-LA"],
     );
     assert.throws(() =>
       s.record("N", "2024-02-01", "21:12", "23:59", "Manual", "Bad time"),
@@ -848,7 +848,7 @@ test("Net day boundaries, overtime break and grace", () => {
     for (const [d, end, code] of [
       ["01", "01:11", "S"],
       ["02", "01:12", "HD"],
-      ["03", "05:12", "P"],
+      ["03", "05:12", "P-LA-EL"],
     ]) {
       const day = "2024-01-" + d;
       s.record("N", day, "21:12", end, "Manual", "Test");
@@ -1708,6 +1708,72 @@ test("Unpunched scheduled shifts count as absences when they end", (t) => {
   }
 });
 
+test("Shift-based attendance markers and undertime follow each employee's schedule", () => {
+  const s = open(":memory:");
+  try {
+    s.run("INSERT INTO shifts VALUES('Early','08:00','17:00','0')");
+    s.run(
+      "INSERT INTO employees VALUES('REG','Regular','','General','Standard',1,'2024-02-01')",
+    );
+    s.run(
+      "INSERT INTO employees VALUES('EARLY','Early','','General','Early',1,'2024-02-01')",
+    );
+    s.snapshot(true);
+    s.run("INSERT INTO rules VALUES('2024-02-01',240,480,5)");
+    s.run("INSERT INTO break_rules VALUES('2024-02-01',0,60)");
+    for (const id of ["REG", "EARLY"])
+      s.record(id, "2024-02-01", "09:12", "17:50", "Simulation");
+    const rows = s.report("2024-02-01", "Daily");
+    const regular = rows.find((x) => x.id === "REG"),
+      early = rows.find((x) => x.id === "EARLY");
+    assert.deepEqual(
+      [
+        regular.code,
+        regular.late,
+        regular.early,
+        regular.scheduledMinutes,
+        regular.undertime,
+      ],
+      ["P-LA-EL", 7, 10, 480, 0],
+    );
+    assert.deepEqual(
+      [early.code, early.late, early.early, early.overtime],
+      ["P-LA", 67, 0, 50],
+    );
+    s.record("REG", "2024-02-02", "09:00", "17:00", "Simulation");
+    s.manage(
+      {
+        op: "lunch",
+        id: "REG",
+        day: "2024-02-02",
+        started: "2024-02-02T12:00",
+        finished: "2024-02-02T13:00",
+        reason: "Training",
+      },
+      "Admin",
+      "test",
+    );
+    const short = s.report("2024-02-02", "Daily", { employee: "REG" })[0];
+    assert.equal(short.early, 60);
+    assert.equal(short.undertime, 60);
+    s.record("REG", "2024-02-04", "09:00", "12:00", "Simulation");
+    const off = s.report("2024-02-04", "Daily", { employee: "REG" })[0];
+    assert.deepEqual(
+      [off.overtime, off.undertime, off.late, off.early],
+      [180, 0, 0, 0],
+    );
+    const { monthReview } = bundle("src/shared/monthReview.ts");
+    const review = monthReview(
+      [...rows, short, off],
+      new Date("2024-02-05T12:00"),
+    );
+    assert.equal(review.counts.early, 2);
+    assert.equal(review.counts.undertime, 1);
+  } finally {
+    s.db.close();
+  }
+});
+
 test("Daily pay allocates every configured rule and reconciles to monthly totals", () => {
   const s = open(":memory:");
   try {
@@ -2164,7 +2230,24 @@ test("Approved payroll Excel, salary slips, payment status and backups work thro
         /Sign in again/,
       );
     }
+    await assert.rejects(
+      call("salaryNetOverride", { month, id, net: 1, reason: "Synthetic" }),
+      /Sign in again/,
+    );
+    await assert.rejects(
+      call("firm", { name: "Synthetic Firm" }),
+      /Sign in again/,
+    );
     await call("setup", auth);
+    await call("firm", { name: "Synthetic <Firm>" });
+    const firm = (await call("review")).firms.find(
+      (x) => x.name === "Synthetic <Firm>",
+    );
+    assert(firm);
+    await assert.rejects(
+      call("firm", { name: "synthetic <firm>" }),
+      /already exists/,
+    );
     await call("employee", {
       id,
       name: "Test <Employee>",
@@ -2172,7 +2255,16 @@ test("Approved payroll Excel, salary slips, payment status and backups work thro
       shift: "Standard",
       phone: "",
       joined: "2024-01-31",
+      firmId: firm.id,
     });
+    assert.equal(
+      (await call("review")).people.find((x) => x.id === id).firm,
+      "Synthetic <Firm>",
+    );
+    await assert.rejects(
+      call("deleteFirm", { id: firm.id }),
+      /employee history/,
+    );
     await call("correct", {
       id,
       day: "2024-01-31",
@@ -2202,6 +2294,31 @@ test("Approved payroll Excel, salary slips, payment status and backups work thro
       grade: "Test grade",
       rate: null,
     });
+    await call("salaryNetOverride", {
+      month,
+      id,
+      net: 4100000,
+      reason: "Synthetic bonus override",
+    });
+    let adjusted = (await call("payrollReview", { month })).employees[0];
+    assert.equal(adjusted.calculation.net, 4100000);
+    assert.equal(adjusted.calculation.lines.at(-1).amount, 200000);
+    assert.equal(adjusted.dailyBreakdown.monthly.items.at(-1).amount, 200000);
+    await call("salaryNetOverride", {
+      month,
+      id,
+      net: 3800000,
+      reason: "Synthetic deduction override",
+    });
+    adjusted = (await call("payrollReview", { month })).employees[0];
+    assert.equal(adjusted.calculation.net, 3800000);
+    assert.equal(adjusted.calculation.lines.at(-1).kind, "deduction");
+    await call("salaryNetOverride", {
+      month,
+      id,
+      net: null,
+      reason: "Restore calculation",
+    });
     cancelExport = true;
     assert.equal(await call("payrollExcel", { month }), undefined);
     cancelExport = false;
@@ -2217,6 +2334,7 @@ test("Approved payroll Excel, salary slips, payment status and backups work thro
       draftReview.employees[0],
     );
     assert.equal(draftSlip.status, "Draft salary calculation");
+    assert.equal(draftSlip.firm, "Synthetic <Firm>");
     assert.equal(draftSlip.totals.at(-1)[1], "₹39,000.00");
     assert.ok(draftSlip.draftNotice);
     assert.equal(
@@ -2225,6 +2343,7 @@ test("Approved payroll Excel, salary slips, payment status and backups work thro
     );
     assert.equal(await call("payrollSlip", { month, id }), "saved");
     assert.match(printedHtml, /Draft salary calculation/);
+    assert.match(printedHtml, /Synthetic &lt;Firm&gt;/);
     for (const line of draftSlip.lines)
       assert.ok(printedHtml.includes(line.amount));
     for (const [, value] of draftSlip.totals)
@@ -2239,6 +2358,16 @@ test("Approved payroll Excel, salary slips, payment status and backups work thro
     assert.equal(await call("payrollApprove", { month }), "approved");
     const locked = await call("payrollReview", { month });
     assert.equal(locked.employees[0].calculation.net, 3900000);
+    assert.equal(locked.employees[0].firm, "Synthetic <Firm>");
+    await assert.rejects(
+      call("salaryNetOverride", { month, id, net: 1, reason: "Locked" }),
+      /locked/,
+    );
+    await call("firm", { id: firm.id, name: "Renamed Firm" });
+    assert.equal(
+      (await call("payrollReview", { month })).employees[0].firm,
+      "Synthetic <Firm>",
+    );
     await assert.rejects(
       call("salaryAssign", {
         id,
@@ -2279,6 +2408,7 @@ test("Approved payroll Excel, salary slips, payment status and backups work thro
     const summary = workbook.getWorksheet("Payroll summary");
     assert.equal(summary.getCell("B2").value, "Approved and locked");
     assert.equal(summary.getCell("K5").value, 39000);
+    assert.equal(summary.getCell("Q5").value, "Synthetic <Firm>");
     assert.equal(summary.getCell("L5").value, "Paid");
     assert.equal(summary.getCell("K6").value, 39000);
     assert.equal(
@@ -2327,6 +2457,11 @@ test("Approved payroll Excel, salary slips, payment status and backups work thro
     await call("login", auth);
     const restored = await call("payrollReview", { month });
     assert.equal(restored.approval.approvedBy, "Office admin");
+    assert.equal(restored.employees[0].firm, "Synthetic <Firm>");
+    assert.equal(
+      (await call("review")).firms.find((x) => x.id === firm.id).name,
+      "Renamed Firm",
+    );
     assert.equal(restored.employees[0].calculation.net, 3900000);
     assert.equal(
       restored.employees[0].payment.reference,

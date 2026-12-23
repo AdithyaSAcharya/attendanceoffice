@@ -35,6 +35,7 @@ export function SalarySlipPreview({
       </div>
       <article className="slip-paper" aria-label="Salary slip document">
         <div className="slip-header">
+          <div className="text-base font-semibold mb-1">{slip.firm}</div>
           <div>Clockdesk · Payroll</div>
           <h3>{slip.status}</h3>
           <p>{slip.subtitle}</p>

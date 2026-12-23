@@ -9,18 +9,19 @@ import {
   type PayrollApproval,
   salaryPlanSchema,
   type Adjustment,
+  type NetOverride,
   type PayrollReview,
   type PayrollEmployee,
   type SalaryAssignment,
   type SalaryPlan,
 } from "../shared/payroll";
 import type { open } from "./store";
-import { dateKey } from "../shared/domain";
+import { dateKey, days } from "../shared/domain";
 import { parsePayrollSnapshot } from "./payrollSnapshot";
 
 type Store = ReturnType<typeof open>;
 export function payrollStore(
-  store: Pick<Store, "all" | "run" | "roster" | "payrollAttendance">,
+  store: Pick<Store, "all" | "run" | "roster" | "firmAt" | "payrollAttendance">,
 ) {
   function planAt(grade: string, month: string): SalaryPlan | undefined {
     const row = store.all(
@@ -108,6 +109,33 @@ export function payrollStore(
       item.reason,
     );
   }
+  function setNetOverride(
+    item: Omit<NetOverride, "net"> & { net: number | null },
+  ) {
+    requireDraft(item.month);
+    if (!store.all("SELECT id FROM employees WHERE id=?", item.id).length)
+      throw Error("Employee not found");
+    if (item.net === null) {
+      store.run(
+        "DELETE FROM salary_net_overrides WHERE id=? AND month=?",
+        item.id,
+        item.month,
+      );
+      return;
+    }
+    const employee = draft(item.month).employees.find(
+      (person) => person.id === item.id,
+    );
+    if (!employee?.calculation)
+      throw Error("Assign a salary grade before setting final pay");
+    store.run(
+      "INSERT INTO salary_net_overrides VALUES(?,?,?,?) ON CONFLICT(id,month) DO UPDATE SET net=excluded.net,reason=excluded.reason",
+      item.id,
+      item.month,
+      item.net,
+      item.reason,
+    );
+  }
   function draft(month: string): PayrollReview {
     const plans = store
       .all(
@@ -129,24 +157,33 @@ export function payrollStore(
         .all("SELECT * FROM salary_adjustments WHERE month=?", month)
         .map((item) => [item.id, item]),
     );
+    const overrides = new Map<string, NetOverride>(
+      store
+        .all("SELECT * FROM salary_net_overrides WHERE month=?", month)
+        .map((item) => [item.id, item]),
+    );
+    const monthEnd = days(month + "-01", "Monthly").at(-1)!;
     const attendance = store.payrollAttendance(month);
     const employees = store.roster().map((employee) => {
       const assignment = assignments.get(employee.id);
       const plan = assignment && byGrade.get(assignment.grade);
       const adjustment = adjustments.get(employee.id);
+      const netOverride = overrides.get(employee.id);
       const { facts, days } = attendance.get(employee.id)!;
       const calculation =
         plan && assignment
-          ? calculatePay(plan, assignment, facts, adjustment)
+          ? calculatePay(plan, assignment, facts, adjustment, netOverride)
           : undefined;
       return {
         id: employee.id,
         name: employee.name,
         department: employee.department ?? "",
+        firm: store.firmAt(employee.id, monthEnd) ?? undefined,
         active: employee.active,
         assignment,
         facts,
         adjustment,
+        netOverride,
         calculation,
         dailyBreakdown:
           plan && calculation
@@ -177,6 +214,7 @@ export function payrollStore(
       employee.assignment,
       current.facts,
       employee.adjustment,
+      employee.netOverride,
     );
     const frozen = employee.calculation;
     if (
@@ -306,6 +344,7 @@ export function payrollStore(
     savePlan,
     assign,
     adjust,
+    setNetOverride,
     review,
     readyForApproval,
     approve,
