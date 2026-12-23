@@ -4,6 +4,10 @@ import { PageGuide, DetailPage, pageGuides } from "./components/PageLayout";
 import { dateKey, days, offset } from "../shared/domain";
 import {
   payBases,
+  approvalForEmployee,
+  LEGACY_PAYROLL_FIRM,
+  type PayrollEmployee,
+  type PayrollFirmScope,
   hasPayrollActivity,
   paymentStatus,
   type PaymentInput,
@@ -20,13 +24,15 @@ import { makeSalarySlip } from "../shared/salarySlip";
 import { SalarySlipPreview } from "./SalarySlipPreview";
 
 export type PayrollAPI = {
-  load: (month: string) => Promise<PayrollReview>;
+  load: (month: string, firmId?: string) => Promise<PayrollReview>;
   plan: (plan: SalaryPlan) => Promise<unknown>;
   assign: (value: SalaryAssignment) => Promise<unknown>;
   adjust: (value: Adjustment) => Promise<unknown>;
   netOverride: (value: NetOverrideInput) => Promise<unknown>;
-  approve: (month: string) => Promise<unknown>;
-  excel: (month: string) => Promise<unknown>;
+  approve: (month: string, firmId?: string) => Promise<unknown>;
+  excel: (month: string, firmId?: string) => Promise<unknown>;
+  paymentExport: (month: string, firmId?: string) => Promise<unknown>;
+  accountingExport: (month: string, firmId?: string) => Promise<unknown>;
   slip: (month: string, id: string) => Promise<unknown>;
   recordPayment: (value: PaymentInput) => Promise<unknown>;
   clearPayment: (month: string, id: string, reason: string) => Promise<unknown>;
@@ -47,6 +53,7 @@ export function Payroll({
   revision: unknown;
 }) {
   const [month, setMonth] = useState(dateKey().slice(0, 7));
+  const [firmId, setFirmId] = useState("");
   const [employeeId, selectEmployee] = useState(initialEmployee);
   const [previewId, setPreviewId] = useState("");
   const previewScroll = useRef(0);
@@ -55,6 +62,7 @@ export function Payroll({
   const [edit, setEdit] = useState<string | null>(null);
   const [result, setResult] = useState<{
     month: string;
+    firmId: string;
     data: PayrollReview;
   }>();
   const [error, setError] = useState("");
@@ -72,9 +80,9 @@ export function Payroll({
   useEffect(() => {
     let active = true;
     setError("");
-    api.load(month).then(
+    api.load(month, firmId || undefined).then(
       (data) => {
-        if (active) setResult({ month, data });
+        if (active) setResult({ month, firmId, data });
       },
       (problem: unknown) => {
         if (active) handleError(problem);
@@ -83,7 +91,7 @@ export function Payroll({
     return () => {
       active = false;
     };
-  }, [api, month, revision, attempt, onExpired]);
+  }, [api, month, firmId, revision, attempt, onExpired]);
   async function save(
     operation: () => Promise<unknown>,
     message = "Saved. Payroll recalculated.",
@@ -98,8 +106,8 @@ export function Payroll({
       const value = await operation();
       if (cancellable && !value) return false;
       if (reload) {
-        const data = await api.load(month);
-        setResult({ month, data });
+        const data = await api.load(month, firmId || undefined);
+        setResult({ month, firmId, data });
         await onSaved();
       }
       setFeedback(message);
@@ -111,7 +119,10 @@ export function Payroll({
       setBusy(false);
     }
   }
-  const data = result?.month === month ? result.data : undefined;
+  const data =
+    result?.month === month && result.firmId === firmId
+      ? result.data
+      : undefined;
   function openEditor(grade: string) {
     setError("");
     setFeedback("");
@@ -119,12 +130,26 @@ export function Payroll({
   }
   const employee = data?.employees.find((item) => item.id === employeeId);
   const currentMonth = dateKey().slice(0, 7);
-  const approved = !!data?.approval;
   const eligible =
     data?.employees.filter(
       (item) =>
         hasPayrollActivity(item) || (month >= currentMonth && item.active),
     ) ?? [];
+  const approvalFor = (person: PayrollEmployee) =>
+    data ? approvalForEmployee(data, person) : undefined;
+  const activity = eligible.filter(hasPayrollActivity);
+  const approved = employee
+    ? !!approvalFor(employee)
+    : !!data?.approval ||
+      (activity.length > 0 &&
+        activity.every((person) => !!approvalFor(person)));
+  const scopes = data?.firmScopes ?? [];
+  const activeScopes = scopes.filter((scope) => scope.employeeCount > 0);
+  const visiblePlans = employee?.approval?.firmId
+    ? (scopes.find((scope) => scope.id === employee.approval?.firmId)?.plans ??
+      data?.plans ??
+      [])
+    : (data?.plans ?? []);
   const assigned = eligible.filter(
     (item) => !!item.calculation && hasPayrollActivity(item),
   );
@@ -152,59 +177,105 @@ export function Payroll({
   );
   const paid = assigned.filter((item) => !!item.payment);
   const unpaid = assigned.filter(
-    (item) => !item.payment && (item.calculation?.net ?? 0) > 0,
+    (item) =>
+      approvalFor(item) && !item.payment && (item.calculation?.net ?? 0) > 0,
   );
   const paidAmount = paid.reduce(
     (sum, item) => sum + (item.calculation?.net ?? 0),
     0,
   );
-  const actionReady =
-    !approved &&
-    month < currentMonth &&
-    assigned.length > 0 &&
-    !unassigned &&
-    !incomplete &&
-    !pending &&
-    !negative;
+  const approvedCount = assigned.filter(
+    (person) => !!approvalFor(person),
+  ).length;
+  const outstandingAmount = unpaid.reduce(
+    (sum, item) => sum + (item.calculation?.net ?? 0),
+    0,
+  );
   const approvalDate = offset(days(month + "-01", "Monthly").at(-1)!, 1);
-  const approvalMessage = data?.approval
-    ? "Locked by " +
-      data.approval.approvedBy +
-      " · " +
-      new Date(data.approval.approvedAt).toLocaleString("en-IN")
-    : month >= currentMonth
-      ? "Approval opens on " +
+  function targetScope(person?: PayrollEmployee) {
+    const id =
+      person?.firmId ||
+      firmId ||
+      (activeScopes.length === 1 ? activeScopes[0].id : "");
+    return scopes.find((scope) => scope.id === id);
+  }
+  function canApprove(scope?: PayrollFirmScope) {
+    return (
+      !!scope &&
+      scope.id !== LEGACY_PAYROLL_FIRM &&
+      !scope.approval &&
+      month < currentMonth &&
+      scope.employeeCount > 0 &&
+      !scope.unassigned &&
+      !scope.incomplete &&
+      !scope.pending &&
+      !scope.negative
+    );
+  }
+  function approvalDescription(scope?: PayrollFirmScope) {
+    const approval = scope?.approval ?? data?.approval;
+    if (approval)
+      return (
+        "Locked by " +
+        approval.approvedBy +
+        " · " +
+        new Date(approval.approvedAt).toLocaleString("en-IN")
+      );
+    if (approved && !scope)
+      return "All included firms are approved and locked.";
+    if (!scope)
+      return "Select a firm to review and approve its payroll independently.";
+    if (month >= currentMonth)
+      return (
+        "Approval opens on " +
         new Date(approvalDate + "T12:00").toLocaleDateString("en-GB", {
           day: "numeric",
           month: "long",
           year: "numeric",
         }) +
         ", after this payroll month ends."
-      : actionReady
-        ? "All payroll records are ready for approval."
-        : "Resolve missing salary assignments, incomplete shifts and negative salaries before approval.";
-  const approveMonth = () =>
-    save(() => api.approve(month), "Payroll approved and locked.", true);
-  const employeeApproval =
-    data && !approved ? (
+      );
+    if (canApprove(scope))
+      return "All records for this firm are ready for approval.";
+    if (!scope.employeeCount)
+      return "No employees with payroll activity in the selected firm.";
+    return "Resolve missing salary assignments, incomplete shifts and negative salaries for this firm before approval.";
+  }
+  const overviewTarget = targetScope(employee);
+  const actionReady = canApprove(overviewTarget);
+  const approvalMessage = approvalDescription(overviewTarget);
+  const approveMonth = (scope?: PayrollFirmScope) =>
+    scope
+      ? save(
+          () => api.approve(month, scope.id),
+          scope.name + " payroll approved and locked.",
+          true,
+        )
+      : Promise.resolve(false);
+  function employeeApproval(person?: PayrollEmployee) {
+    if (!data || !person || approvalFor(person)) return null;
+    const scope = targetScope(person);
+    return (
       <Card className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex-1 min-w-0">
-          <h2 className="mb-1">Monthly payroll approval</h2>
-          <p>{approvalMessage}</p>
+          <h2 className="mb-1">
+            Firm payroll approval{scope ? " · " + scope.name : ""}
+          </h2>
+          <p>{approvalDescription(scope)}</p>
           <p className="text-xs mt-1">
-            Saving final pay fixes the employee’s draft net amount. Approval
-            locks every employee’s salary for this month and enables payment
-            recording.
+            Approval locks salaries for this firm and month, then enables
+            payment recording and financial exports.
           </p>
         </div>
         <Button
-          disabled={busy || !actionReady}
-          onClick={() => void approveMonth()}
+          disabled={busy || !canApprove(scope)}
+          onClick={() => void approveMonth(scope)}
         >
-          <LockKeyhole size={16} /> Approve and lock month
+          <LockKeyhole size={16} /> Approve and lock firm
         </Button>
       </Card>
-    ) : null;
+    );
+  }
   function openPreview(id: string) {
     previewScroll.current = window.scrollY;
     setError("");
@@ -237,6 +308,7 @@ export function Payroll({
         onChange={(event) => {
           if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(event.target.value)) return;
           setMonth(event.target.value);
+          if (firmId === LEGACY_PAYROLL_FIRM) setFirmId("");
           setEdit(null);
           setFeedback("");
         }}
@@ -297,10 +369,10 @@ export function Payroll({
       busy={busy}
     >
       {messages}
-      {employeeApproval}
+      {employeeApproval(slipEmployee)}
       {data && slipEmployee?.calculation ? (
         <>
-          {!approved && (
+          {!approvalFor(slipEmployee) && (
             <FinalPayOverride
               key={
                 month +
@@ -406,7 +478,7 @@ export function Payroll({
               </Button>
             )}
           </header>
-          {data.plans.length ? (
+          {visiblePlans.length ? (
             <table className="w-full">
               <thead>
                 <tr>
@@ -419,7 +491,7 @@ export function Payroll({
                 </tr>
               </thead>
               <tbody>
-                {data.plans.map((plan) => (
+                {visiblePlans.map((plan) => (
                   <tr key={plan.grade}>
                     <td className="font-medium">{plan.grade}</td>
                     <td>{payBases[plan.basis]}</td>
@@ -507,7 +579,7 @@ export function Payroll({
           </div>
         </Card>
         {messages}
-        {employeeApproval}
+        {employeeApproval(employee)}
         <SalaryEmployee
           key={
             month +
@@ -519,7 +591,7 @@ export function Payroll({
             approved
           }
           employee={employee}
-          plans={data.plans}
+          plans={visiblePlans}
           month={month}
           busy={busy}
           locked={approved}
@@ -585,8 +657,55 @@ export function Payroll({
                     : "Historical attendance calculation"}
             </p>
           </div>
-          {monthPicker}
+          <div className="flex flex-wrap gap-3 items-end">
+            <label>
+              Firm
+              <NativeSelect
+                aria-label="Payroll firm"
+                disabled={busy}
+                value={firmId}
+                onChange={(event) => {
+                  setFirmId(event.target.value);
+                  selectEmployee("");
+                  setQuery("");
+                  setFeedback("");
+                  setError("");
+                }}
+              >
+                <option value="">All firms</option>
+                {(data?.firmScopes ?? result?.data.firmScopes ?? []).map(
+                  (scope) => (
+                    <option key={scope.id} value={scope.id}>
+                      {scope.name}
+                      {scope.approval ? " · Approved" : ""}
+                    </option>
+                  ),
+                )}
+              </NativeSelect>
+            </label>
+            {monthPicker}
+          </div>
         </header>
+        {data && !firmId && activeScopes.length > 1 && (
+          <div className="flex flex-wrap gap-2">
+            {activeScopes.map((scope) => (
+              <Button
+                key={scope.id}
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  setFirmId(scope.id);
+                  selectEmployee("");
+                  setFeedback("");
+                  setQuery("");
+                }}
+              >
+                {scope.name} · {scope.employeeCount} ·{" "}
+                {scope.approval ? "Approved" : "Draft"}
+              </Button>
+            ))}
+          </div>
+        )}
         {data && (
           <div className="payroll-metrics">
             {(
@@ -643,7 +762,7 @@ export function Payroll({
                 disabled={busy}
                 onClick={() =>
                   void save(
-                    () => api.excel(month),
+                    () => api.excel(month, firmId || undefined),
                     "Payroll Excel workbook saved.",
                     true,
                     false,
@@ -652,16 +771,48 @@ export function Payroll({
               >
                 <Download size={16} /> Export payroll Excel
               </Button>
+              <Button
+                variant="outline"
+                disabled={busy || !approvedCount}
+                onClick={() =>
+                  void save(
+                    () => api.paymentExport(month, firmId || undefined),
+                    "Payment workbook saved.",
+                    true,
+                    false,
+                  )
+                }
+              >
+                <Download size={16} /> Payment export
+              </Button>
+              <Button
+                variant="outline"
+                disabled={busy || !approvedCount}
+                onClick={() =>
+                  void save(
+                    () => api.accountingExport(month, firmId || undefined),
+                    "Accounting workbook saved.",
+                    true,
+                    false,
+                  )
+                }
+              >
+                <Download size={16} /> Accounting report
+              </Button>
               {!approved && (
                 <Button
                   disabled={busy || !actionReady}
-                  onClick={() => void approveMonth()}
+                  onClick={() => void approveMonth(overviewTarget)}
                 >
-                  <LockKeyhole size={16} /> Approve and lock
+                  <LockKeyhole size={16} /> Approve and lock firm
                 </Button>
               )}
             </div>
-            {approved && (
+            <p className="text-xs">
+              Payment and accounting exports include approved salaries only. The
+              payment export contains bank details for unpaid transfers.
+            </p>
+            {approvedCount > 0 && (
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3 border-t pt-3">
                 <div>
                   <p>Employees paid</p>
@@ -676,9 +827,9 @@ export function Payroll({
                   <strong className="text-lg">{currency(paidAmount)}</strong>
                 </div>
                 <div>
-                  <p>Outstanding amount</p>
+                  <p>Approved outstanding</p>
                   <strong className="text-lg">
-                    {currency(totals.net - paidAmount)}
+                    {currency(outstandingAmount)}
                   </strong>
                 </div>
               </div>
@@ -827,7 +978,7 @@ export function Payroll({
                           <span
                             className={"pill " + (item.payment ? "Open" : "")}
                           >
-                            {paymentStatus(item, approved)}
+                            {paymentStatus(item, !!approvalFor(item))}
                           </span>
                         </td>
                         <td>

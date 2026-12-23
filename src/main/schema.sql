@@ -42,5 +42,7 @@ CREATE TABLE IF NOT EXISTS salary_net_overrides(id TEXT NOT NULL REFERENCES empl
 INSERT OR IGNORE INTO firms VALUES('main','Main Office');
 INSERT OR IGNORE INTO firm_assignments SELECT id,joined,'main' FROM employees e WHERE NOT EXISTS (SELECT 1 FROM firm_assignments f WHERE f.id=e.id);
 CREATE TABLE IF NOT EXISTS salary_deduction_waivers(id TEXT NOT NULL,month TEXT NOT NULL,PRIMARY KEY(id,month),FOREIGN KEY(id,month) REFERENCES salary_net_overrides(id,month) ON DELETE CASCADE);
-PRAGMA user_version=11;
+CREATE TABLE IF NOT EXISTS firm_payroll_approvals(month TEXT NOT NULL,firmId TEXT NOT NULL REFERENCES firms(id),firmName TEXT NOT NULL,approvedAt TEXT NOT NULL,approvedBy TEXT NOT NULL,snapshot TEXT NOT NULL,PRIMARY KEY(month,firmId));
+CREATE TABLE IF NOT EXISTS firm_payroll_payments(month TEXT NOT NULL,firmId TEXT NOT NULL,id TEXT NOT NULL REFERENCES employees(id),paidDate TEXT NOT NULL,method TEXT NOT NULL,reference TEXT NOT NULL,recordedBy TEXT NOT NULL,recordedAt TEXT NOT NULL,PRIMARY KEY(month,id),FOREIGN KEY(month,firmId) REFERENCES firm_payroll_approvals(month,firmId));
+PRAGMA user_version=12;
 COMMIT;

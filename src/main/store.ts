@@ -13,7 +13,7 @@ import {
 } from "../shared/domain";
 export function open(path: string) {
   const db = new Database(path);
-  if (Number(db.pragma("user_version", { simple: true })) > 11)
+  if (Number(db.pragma("user_version", { simple: true })) > 12)
     throw Error("Newer database");
   db.pragma("secure_delete=ON");
   // Older CHECK constraints reject both overnight shift definitions and next-day punches.
@@ -86,12 +86,18 @@ export function open(path: string) {
       dateKey(),
     );
   }
-  function firmAt(id: string, day: string): string | undefined {
+  function firmIdentityAt(
+    id: string,
+    day: string,
+  ): { id: string; name: string } | undefined {
     return all(
-      "SELECT f.name FROM firm_assignments a JOIN firms f ON f.id=a.firmId WHERE a.id=? AND a.effective<=? ORDER BY a.effective DESC LIMIT 1",
+      "SELECT f.id,f.name FROM firm_assignments a JOIN firms f ON f.id=a.firmId WHERE a.id=? AND a.effective<=? ORDER BY a.effective DESC LIMIT 1",
       id,
       day,
-    )[0]?.name;
+    )[0];
+  }
+  function firmAt(id: string, day: string): string | undefined {
+    return firmIdentityAt(id, day)?.name;
   }
   function rest(e: any, day: string) {
     return Number(
@@ -903,6 +909,7 @@ export function open(path: string) {
     get,
     roster,
     firmAt,
+    firmIdentityAt,
     report,
     payrollFacts,
     payrollAttendance,

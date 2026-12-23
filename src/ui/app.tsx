@@ -83,13 +83,17 @@ const virtualIdAPI: VirtualIdAPI = {
   removePhoto: (id) => invoke("virtualIdRemovePhoto", { id }),
 };
 const payrollAPI: PayrollAPI = {
-  load: (month) => invoke("payrollReview", { month }),
+  load: (month, firmId) => invoke("payrollReview", { month, firmId }),
   plan: (plan) => invoke("salaryPlan", { plan }),
   assign: (value) => invoke("salaryAssign", value),
   adjust: (value) => invoke("salaryAdjust", value),
   netOverride: (value) => invoke("salaryNetOverride", value),
-  approve: (month) => invoke("payrollApprove", { month }),
-  excel: (month) => invoke("payrollExcel", { month }),
+  approve: (month, firmId) => invoke("payrollApprove", { month, firmId }),
+  excel: (month, firmId) => invoke("payrollExcel", { month, firmId }),
+  paymentExport: (month, firmId) =>
+    invoke("payrollPaymentExport", { month, firmId }),
+  accountingExport: (month, firmId) =>
+    invoke("payrollAccountingExport", { month, firmId }),
   slip: (month, id) => invoke("payrollSlip", { month, id }),
   recordPayment: (payment) => invoke("payrollRecordPayment", { payment }),
   clearPayment: (month, id, reason) =>

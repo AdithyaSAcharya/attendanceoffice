@@ -1,6 +1,7 @@
 import Excel from "exceljs";
 import {
   hasPayrollActivity,
+  approvalForEmployee,
   paymentStatus,
   type PayrollEmployee,
   type PayrollReview,
@@ -24,7 +25,11 @@ export function payrollWorkbook(month: string, report: PayrollReview) {
   summary.addRow(["Payroll month", month]);
   summary.addRow([
     "Status",
-    report.approval ? "Approved and locked" : "Draft calculation",
+    report.approval
+      ? "Approved and locked"
+      : rows.some((row) => row.approval)
+        ? "Firm-wise payroll"
+        : "Draft calculation",
   ]);
   summary.addRow([
     "Approved by",
@@ -50,12 +55,15 @@ export function payrollWorkbook(month: string, report: PayrollReview) {
     "Reference",
     "Recorded by",
     "Firm",
+    "Approved by (firm)",
+    "Approved at (firm)",
   ];
   summary.addRow(headers);
   summary.columns = headers.map((_, i) => ({
-    width: [16, 27, 20, 23, 15, 14, 15, 15, 18, 18, 18, 20, 16, 18, 22, 20, 24][
-      i
-    ],
+    width: [
+      16, 27, 20, 23, 15, 14, 15, 15, 18, 18, 18, 20, 16, 18, 22, 20, 24, 24,
+      24,
+    ][i],
   }));
   const detailHeaders = [
     "Employee ID",
@@ -96,6 +104,8 @@ export function payrollWorkbook(month: string, report: PayrollReview) {
       row.payment?.reference || "",
       row.payment?.recordedBy || "",
       row.firm || "—",
+      approvalForEmployee(report, row)?.approvedBy || "",
+      approvalForEmployee(report, row)?.approvedAt || "",
     ]);
     if (!c) continue;
     gross += c.gross;

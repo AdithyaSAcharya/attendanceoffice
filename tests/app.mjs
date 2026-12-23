@@ -607,7 +607,7 @@ test("v1 upgrade retains punches, shifts and audit across restart", () => {
       const { db, report, all } = open(file);
       assert.equal(report("2024-01-02", "Daily")[0].late, 12);
       assert.equal(all("SELECT * FROM audit").length, 1);
-      assert.equal(db.pragma("user_version", { simple: true }), 11);
+      assert.equal(db.pragma("user_version", { simple: true }), 12);
       db.close();
     }
   } finally {
@@ -735,7 +735,7 @@ test("v3 constraint upgrade retains prior attendance and holiday links", () => {
           /inDate TEXT[^;]*;/,
           "PRIMARY KEY(day,id),CHECK(departure IS NULL OR departure>arrival));",
         )
-        .replace("user_version=11", "user_version=3"),
+        .replace("user_version=12", "user_version=3"),
     );
     old.exec(
       "INSERT INTO employees VALUES('N','Test','','General','Standard',1,'2024-01-01');INSERT INTO attendance VALUES('N','2024-01-01','09:00','17:00','09:00','18:00',1,'Manual');INSERT INTO holiday_work VALUES('2024-01-01','N','Test day')",
@@ -2078,6 +2078,199 @@ test("Final salary can waive attendance deductions while preserving other deduct
   }
 });
 
+test("Firm payroll approvals isolate locked salaries, payment queues and accounting journals", async () => {
+  const s = open(":memory:");
+  try {
+    const { payrollStore } = bundle("src/main/payroll.ts");
+    const { payrollPaymentWorkbook, payrollAccountingWorkbook } = bundle(
+      "src/main/payrollFinanceDocuments.ts",
+    );
+    const payroll = payrollStore(s),
+      month = "2024-02";
+    s.run("INSERT INTO firms VALUES('second','Second Firm')");
+    for (const [id, firmId] of [
+      ["A", "main"],
+      ["B", "second"],
+    ]) {
+      s.run(
+        "INSERT INTO employees VALUES(?,?,'' ,'General','Standard',1,'2024-02-29')",
+        id,
+        "Synthetic " + id,
+      );
+      s.snapshot(true);
+      s.run(
+        "INSERT INTO firm_assignments VALUES(?,?,?) ON CONFLICT(id,effective) DO UPDATE SET firmId=excluded.firmId",
+        id,
+        "2024-02-29",
+        firmId,
+      );
+      s.record(id, "2024-02-29", "09:00", "18:00", "Simulation");
+    }
+    payroll.savePlan({
+      grade: "Grade",
+      effective: month,
+      basis: "monthly",
+      rate: 110000,
+      components: [
+        {
+          name: "Other deduction",
+          kind: "deduction",
+          basis: "fixed",
+          rate: 10000,
+        },
+      ],
+    });
+    payroll.assign({ id: "A", grade: "Grade", effective: month, rate: null });
+    assert.throws(
+      () => payroll.approve(month, "Admin", "second"),
+      /Assign salary grades/,
+    );
+    const approved = payroll.approve(month, "Admin", "main");
+    assert.equal(approved.approval.firmId, "main");
+    assert.deepEqual(
+      approved.employees.map((e) => e.id),
+      ["A"],
+    );
+    assert.equal(approved.employees[0].calculation.net, 100000);
+    const partial = payroll.review(month);
+    assert.equal(partial.approval, undefined);
+    assert.equal(
+      partial.employees.find((e) => e.id === "A").approval.firmId,
+      "main",
+    );
+    assert.equal(
+      partial.employees.find((e) => e.id === "B").approval,
+      undefined,
+    );
+    assert.throws(() => payroll.approve(month, "Admin"), /remaining firms/);
+    assert.throws(
+      () =>
+        payroll.assign({
+          id: "A",
+          grade: "Grade",
+          effective: month,
+          rate: 50000,
+        }),
+      /locked/,
+    );
+    assert.throws(
+      () =>
+        payroll.adjust({
+          id: "A",
+          month,
+          earning: 0,
+          deduction: 0,
+          reason: "Reset",
+        }),
+      /locked/,
+    );
+    assert.throws(
+      () => payroll.setNetOverride({ id: "A", month, net: 0, reason: "Reset" }),
+      /locked/,
+    );
+    const bankReads = [];
+    const workbook = payrollPaymentWorkbook(month, partial, (id) => {
+      bankReads.push(id);
+      return { bankAccount: "0000123456", ifsc: "TEST0000001" };
+    });
+    assert.deepEqual(bankReads, ["A"]);
+    const queue = workbook.getWorksheet("Bank transfer queue");
+    assert.equal(queue.getCell("D2").value, "0000123456");
+    assert.equal(queue.getCell("H2").value, 1000);
+    assert.equal(queue.rowCount, 2);
+    const finance = payrollAccountingWorkbook(month, partial);
+    const summary = finance.getWorksheet("Firm summary");
+    assert.equal(summary.getCell("A2").value, "Main Office");
+    assert.deepEqual(
+      [
+        summary.getCell("C2").value,
+        summary.getCell("D2").value,
+        summary.getCell("E2").value,
+        summary.getCell("G2").value,
+      ],
+      [1100, 100, 1000, 1000],
+    );
+    const journal = finance.getWorksheet("Payroll journal");
+    assert.equal(journal.getCell("E5").value, journal.getCell("F5").value);
+    payroll.savePlan({
+      grade: "Grade",
+      effective: month,
+      basis: "monthly",
+      rate: 210000,
+      components: [],
+    });
+    payroll.assign({ id: "B", grade: "Grade", effective: month, rate: null });
+    assert.equal(
+      payroll.review(month, "main").employees[0].calculation.net,
+      100000,
+    );
+    assert.equal(
+      payroll.review(month, "second").employees[0].calculation.net,
+      210000,
+    );
+    const payment = {
+      id: "B",
+      month,
+      paidDate: dateKey(),
+      method: "Bank transfer",
+      reference: "TEST-B",
+    };
+    assert.throws(
+      () => payroll.recordPayment(payment, "Admin"),
+      /approved payroll/,
+    );
+    payroll.approve(month, "Admin", "second");
+    payroll.recordPayment(payment, "Admin");
+    payroll.recordPayment(
+      { ...payment, id: "A", reference: "TEST-A" },
+      "Admin",
+    );
+    const both = payroll.review(month);
+    assert.equal(both.employees.length, 2);
+    assert.equal(
+      both.employees.find((e) => e.id === "A").payment.reference,
+      "TEST-A",
+    );
+    assert.equal(
+      both.employees.find((e) => e.id === "B").payment.reference,
+      "TEST-B",
+    );
+    payroll.clearPayment(month, "A");
+    assert.equal(
+      payroll.review(month, "second").employees[0].payment.reference,
+      "TEST-B",
+    );
+    const register = payrollPaymentWorkbook(
+      month,
+      payroll.review(month),
+      () => ({}),
+    );
+    assert.equal(
+      register.getWorksheet("Missing bank details").getCell("B2").value,
+      "A",
+    );
+    s.run("UPDATE firms SET name='Renamed Main' WHERE id='main'");
+    assert.equal(payroll.review(month, "main").scope.name, "Main Office");
+    const exported = payrollAccountingWorkbook(month, payroll.review(month));
+    const loaded = new (require("exceljs").Workbook)();
+    await loaded.xlsx.load(await exported.xlsx.writeBuffer());
+    const total = loaded.getWorksheet("Firm summary").lastRow;
+    assert.deepEqual(
+      [total.getCell(5).value, total.getCell(6).value, total.getCell(7).value],
+      [3100, 2100, 1000],
+    );
+    const journalTotal = loaded.getWorksheet("Payroll journal").lastRow;
+    assert.equal(journalTotal.getCell(5).value, journalTotal.getCell(6).value);
+    assert.throws(() => payroll.approve(month, "Admin", "main"), /locked/);
+    assert.equal(
+      s.all("SELECT count(*) n FROM firm_payroll_approvals")[0].n,
+      2,
+    );
+  } finally {
+    s.db.close();
+  }
+});
+
 test("Final payroll approval rejects incomplete runs and freezes historical salary values", () => {
   const s = open(":memory:");
   try {
@@ -2576,6 +2769,81 @@ test("Approved payroll Excel, salary slips, payment status and backups work thro
     assert.equal(
       restored.employees[0].payment.reference,
       "Synthetic reference",
+    );
+    const firmMonth = "2024-02";
+    await call("employee", {
+      id: "ZED",
+      name: "Zed Synthetic",
+      department: "General",
+      shift: "Standard",
+      phone: "",
+      joined: "2024-02-29",
+      firmId: "main",
+    });
+    await call("salaryAssign", {
+      id: "ZED",
+      effective: firmMonth,
+      grade: "Test grade",
+      rate: null,
+    });
+    await call("correct", {
+      id: "ZED",
+      day: "2024-02-29",
+      arrival: "09:00",
+      departure: "18:00",
+      reason: "Training",
+    });
+    await call("payrollApprove", { month: firmMonth, firmId: firm.id });
+    assert.equal(
+      (await call("payrollReview", { month: firmMonth, firmId: "main" }))
+        .approval,
+      undefined,
+    );
+    await call("payrollApprove", { month: firmMonth, firmId: "main" });
+    await call("payrollRecordPayment", {
+      payment: {
+        id: "ZED",
+        month: firmMonth,
+        paidDate: dateKey(),
+        method: "Cash",
+        reference: "Synthetic firm payment",
+      },
+    });
+    await call("payrollPaymentExport", { month: firmMonth, firmId: "main" });
+    await call("payrollAccountingExport", { month: firmMonth, firmId: "main" });
+    assert.ok(
+      fs.existsSync(
+        path.join(
+          profile,
+          "Salary-Payments-" + firmMonth + "-Main-Office.xlsx",
+        ),
+      ),
+    );
+    assert.ok(
+      fs.existsSync(
+        path.join(
+          profile,
+          "Payroll-Accounting-" + firmMonth + "-Main-Office.xlsx",
+        ),
+      ),
+    );
+    await call("backup");
+    await call("payrollClearPayment", {
+      month: firmMonth,
+      id: "ZED",
+      reason: "Synthetic correction",
+    });
+    await call("restore");
+    await call("login", auth);
+    assert.equal(
+      (await call("payrollReview", { month: firmMonth, firmId: "main" }))
+        .employees[0].payment.reference,
+      "Synthetic firm payment",
+    );
+    assert.equal(
+      (await call("payrollReview", { month: firmMonth, firmId: firm.id }))
+        .approval.firmId,
+      firm.id,
     );
     const backup = path.join(profile, "Clockdesk-" + dateKey() + ".clock");
     const legacy = new (require("better-sqlite3"))(

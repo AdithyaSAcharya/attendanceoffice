@@ -1,5 +1,8 @@
 import {
   calculatePay,
+  approvalForEmployee,
+  LEGACY_PAYROLL_FIRM,
+  type PayrollFirmScope,
   calculateDailyPay,
   type PayrollFacts,
   hasPayrollActivity,
@@ -21,7 +24,10 @@ import { parsePayrollSnapshot } from "./payrollSnapshot";
 
 type Store = ReturnType<typeof open>;
 export function payrollStore(
-  store: Pick<Store, "all" | "run" | "roster" | "firmAt" | "payrollAttendance">,
+  store: Pick<
+    Store,
+    "all" | "run" | "roster" | "firmIdentityAt" | "payrollAttendance"
+  >,
 ) {
   function planAt(grade: string, month: string): SalaryPlan | undefined {
     const row = store.all(
@@ -39,9 +45,36 @@ export function payrollStore(
   ): (PayrollApproval & { snapshot: string }) | undefined {
     return store.all("SELECT * FROM payroll_approvals WHERE month=?", month)[0];
   }
-  function requireDraft(month: string) {
+  type FirmApprovalRow = PayrollApproval & {
+    firmId: string;
+    firmName: string;
+    snapshot: string;
+  };
+  function firmApprovals(month: string): FirmApprovalRow[] {
+    return store.all(
+      "SELECT * FROM firm_payroll_approvals WHERE month=?",
+      month,
+    );
+  }
+  function requireDraft(month: string, id?: string) {
     if (approvalAt(month))
       throw Error("This payroll month is approved and locked");
+    if (id) {
+      const monthEnd = days(month + "-01", "Monthly").at(-1)!;
+      const firmId =
+        store.firmIdentityAt(id, monthEnd)?.id ??
+        store.roster().find((e) => e.id === id)?.firmId;
+      if (
+        firmApprovals(month).some(
+          (row) =>
+            row.firmId === firmId ||
+            parsePayrollSnapshot(JSON.parse(row.snapshot)).employees.some(
+              (e) => e.id === id,
+            ),
+        )
+      )
+        throw Error("This employee's firm payroll is approved and locked");
+    }
   }
   function savePlan(plan: SalaryPlan) {
     requireDraft(plan.effective);
@@ -64,7 +97,7 @@ export function payrollStore(
     );
   }
   function assign(item: SalaryAssignment) {
-    requireDraft(item.effective);
+    requireDraft(item.effective, item.id);
     if (!store.all("SELECT id FROM employees WHERE id=?", item.id).length)
       throw Error("Employee not found");
     if (!planAt(item.grade, item.effective))
@@ -78,7 +111,7 @@ export function payrollStore(
     );
   }
   function adjust(item: Adjustment) {
-    requireDraft(item.month);
+    requireDraft(item.month, item.id);
     if (!store.all("SELECT id FROM employees WHERE id=?", item.id).length)
       throw Error("Employee not found");
     if ((item.earning || item.deduction) && !item.reason)
@@ -112,7 +145,7 @@ export function payrollStore(
   function setNetOverride(
     item: Omit<NetOverride, "net"> & { net: number | null },
   ) {
-    requireDraft(item.month);
+    requireDraft(item.month, item.id);
     if (!store.all("SELECT id FROM employees WHERE id=?", item.id).length)
       throw Error("Employee not found");
     if (item.net === null) {
@@ -187,6 +220,10 @@ export function payrollStore(
       const plan = assignment && byGrade.get(assignment.grade);
       const adjustment = adjustments.get(employee.id);
       const netOverride = overrides.get(employee.id);
+      const firm = store.firmIdentityAt(employee.id, monthEnd) ?? {
+        id: employee.firmId,
+        name: employee.firm,
+      };
       const { facts, days } = attendance.get(employee.id)!;
       const calculation =
         plan && assignment
@@ -196,7 +233,8 @@ export function payrollStore(
         id: employee.id,
         name: employee.name,
         department: employee.department ?? "",
-        firm: store.firmAt(employee.id, monthEnd) ?? undefined,
+        firmId: firm.id,
+        firm: firm.name,
         active: employee.active,
         assignment,
         facts,
@@ -258,41 +296,188 @@ export function payrollStore(
       dailyBreakdownReconstructed: true,
     };
   }
-  function review(month: string): PayrollReview {
-    const approved = approvalAt(month);
-    if (!approved) return draft(month);
-    const frozen = parsePayrollSnapshot(JSON.parse(approved.snapshot));
+  function scopeFor(employee: PayrollEmployee) {
+    return employee.firmId ?? LEGACY_PAYROLL_FIRM;
+  }
+  function describeApproval(row: PayrollApproval): PayrollApproval {
+    return {
+      month: row.month,
+      approvedAt: row.approvedAt,
+      approvedBy: row.approvedBy,
+      ...(row.firmId ? { firmId: row.firmId, firmName: row.firmName } : {}),
+    };
+  }
+  function frozenEmployees(
+    month: string,
+    frozen: PayrollReview,
+    approval: PayrollApproval,
+    paymentTable: "payroll_payments" | "firm_payroll_payments",
+  ) {
     const legacyAttendance = frozen.employees.some(
       (employee) => !employee.dailyBreakdown,
     )
       ? store.payrollAttendance(month)
       : undefined;
+    const paymentRows =
+      paymentTable === "firm_payroll_payments"
+        ? store.all(
+            "SELECT month,id,paidDate,method,reference,recordedBy,recordedAt FROM firm_payroll_payments WHERE month=? AND firmId=?",
+            month,
+            approval.firmId,
+          )
+        : store.all("SELECT * FROM payroll_payments WHERE month=?", month);
     const payments = new Map<string, PayrollPayment>(
-      store
-        .all("SELECT * FROM payroll_payments WHERE month=?", month)
-        .map((row) => [row.id, row]),
+      paymentRows.map((row) => [row.id, row]),
     );
+    return frozen.employees.map((employee) => ({
+      ...employee,
+      ...(approval.firmId ? { approval } : {}),
+      ...(!employee.dailyBreakdown && legacyAttendance
+        ? reconstructDaily(employee, frozen.plans, legacyAttendance)
+        : {}),
+      payment: payments.get(employee.id),
+    }));
+  }
+  function review(month: string, firmId?: string): PayrollReview {
+    const legacy = approvalAt(month);
+    const scopes = new Map<string, PayrollFirmScope>(
+      store
+        .all("SELECT id,name FROM firms ORDER BY name")
+        .map((firm) => [
+          firm.id,
+          {
+            ...firm,
+            employeeCount: 0,
+            unassigned: 0,
+            incomplete: 0,
+            pending: 0,
+            negative: 0,
+          },
+        ]),
+    );
+    const defineScope = (
+      id: string,
+      name: string,
+      approval?: PayrollApproval,
+      plans?: SalaryPlan[],
+    ) => {
+      const old = scopes.get(id);
+      const scope: PayrollFirmScope = {
+        id,
+        name: old?.name ?? name,
+        employeeCount: 0,
+        unassigned: 0,
+        incomplete: 0,
+        pending: 0,
+        negative: 0,
+      };
+      if (approval) {
+        scope.approval = approval;
+        scope.plans = plans;
+        scope.name = name;
+      }
+      scopes.set(id, scope);
+    };
+    let report: PayrollReview;
+    if (legacy) {
+      const frozen = parsePayrollSnapshot(JSON.parse(legacy.snapshot));
+      const approval = describeApproval(legacy);
+      report = {
+        ...frozen,
+        approval,
+        employees: frozenEmployees(month, frozen, approval, "payroll_payments"),
+      };
+      for (const employee of report.employees)
+        defineScope(
+          scopeFor(employee),
+          employee.firmId ? employee.firm || "Firm" : "Historical payroll",
+          approval,
+          frozen.plans,
+        );
+    } else {
+      const live = draft(month);
+      const lockedIds = new Set<string>();
+      const lockedFirms = new Set<string>();
+      const approvedEmployees: PayrollEmployee[] = [];
+      for (const row of firmApprovals(month)) {
+        const frozen = parsePayrollSnapshot(JSON.parse(row.snapshot));
+        const approval = describeApproval(row);
+        lockedFirms.add(row.firmId);
+        defineScope(row.firmId, row.firmName, approval, frozen.plans);
+        for (const employee of frozenEmployees(
+          month,
+          frozen,
+          approval,
+          "firm_payroll_payments",
+        )) {
+          if (lockedIds.has(employee.id))
+            throw Error("An employee appears in multiple approved firms");
+          lockedIds.add(employee.id);
+          approvedEmployees.push({
+            ...employee,
+            firmId: row.firmId,
+            firm: row.firmName,
+          });
+        }
+      }
+      report = {
+        ...live,
+        employees: [
+          ...approvedEmployees,
+          ...live.employees.filter(
+            (employee) =>
+              !lockedIds.has(employee.id) &&
+              !lockedFirms.has(scopeFor(employee)),
+          ),
+        ].sort((a, b) => a.name.localeCompare(b.name)),
+      };
+      for (const employee of report.employees) {
+        const id = scopeFor(employee);
+        if (!scopes.has(id))
+          defineScope(id, employee.firm || "Historical payroll");
+      }
+    }
+    for (const employee of report.employees) {
+      if (!hasPayrollActivity(employee)) continue;
+      const scope = scopes.get(scopeFor(employee))!;
+      scope.employeeCount++;
+      if (!employee.calculation) scope.unassigned++;
+      scope.incomplete += employee.facts.incompleteDays;
+      scope.pending += employee.facts.pendingDays;
+      if ((employee.calculation?.net ?? 0) < 0) scope.negative++;
+    }
+    const firmScopes = [...scopes.values()].sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+    if (!firmId) return { ...report, firmScopes };
+    const scope = scopes.get(firmId);
+    if (!scope) throw Error("Firm not found in this payroll month");
     return {
-      ...frozen,
-      approval: {
-        month: approved.month,
-        approvedAt: approved.approvedAt,
-        approvedBy: approved.approvedBy,
-      },
-      employees: frozen.employees.map((employee) => ({
-        ...employee,
-        ...(!employee.dailyBreakdown && legacyAttendance
-          ? reconstructDaily(employee, frozen.plans, legacyAttendance)
-          : {}),
-        payment: payments.get(employee.id),
-      })),
+      plans: scope.plans ?? report.plans,
+      employees: report.employees.filter(
+        (employee) => scopeFor(employee) === firmId,
+      ),
+      approval: scope.approval,
+      scope: { id: firmId, name: scope.name },
+      firmScopes,
     };
   }
-  function readyForApproval(month: string) {
+  function readyForApproval(month: string, firmId?: string) {
     requireDraft(month);
     if (month >= dateKey().slice(0, 7))
       throw Error("Approve payroll after the calendar month ends");
-    const current = draft(month);
+    const approvedFirms = firmApprovals(month);
+    if (!firmId && approvedFirms.length)
+      throw Error("Select one of the remaining firms for approval");
+    if (
+      firmId &&
+      (!store.all("SELECT id FROM firms WHERE id=?", firmId).length ||
+        approvedFirms.some((row) => row.firmId === firmId))
+    )
+      throw Error(
+        "This firm is unavailable or its payroll is already approved and locked",
+      );
+    const current = review(month, firmId);
     const employees = current.employees.filter(hasPayrollActivity);
     if (!employees.length)
       throw Error("There are no employees with payroll activity this month");
@@ -307,55 +492,93 @@ export function payrollStore(
       throw Error("Resolve incomplete attendance before approval");
     if (employees.some((employee) => (employee.calculation?.net ?? 0) < 0))
       throw Error("Review deductions exceeding gross salary before approval");
-    return parsePayrollSnapshot({ plans: current.plans, employees });
+    const snapshot = parsePayrollSnapshot({ plans: current.plans, employees });
+    return { ...snapshot, scope: current.scope };
   }
-  function approve(month: string, operator: string) {
-    const snapshot = readyForApproval(month);
-    store.run(
-      "INSERT INTO payroll_approvals VALUES(?,?,?,?)",
-      month,
-      new Date().toISOString(),
-      operator,
-      JSON.stringify(snapshot),
-    );
-    return review(month);
+  function approve(month: string, operator: string, firmId?: string) {
+    const ready = readyForApproval(month, firmId);
+    const snapshot = { plans: ready.plans, employees: ready.employees };
+    const now = new Date().toISOString();
+    if (firmId) {
+      store.run(
+        "INSERT INTO firm_payroll_approvals VALUES(?,?,?,?,?,?)",
+        month,
+        firmId,
+        ready.scope!.name,
+        now,
+        operator,
+        JSON.stringify(snapshot),
+      );
+    } else {
+      store.run(
+        "INSERT INTO payroll_approvals VALUES(?,?,?,?)",
+        month,
+        now,
+        operator,
+        JSON.stringify(snapshot),
+      );
+    }
+    return review(month, firmId);
   }
   function payableEmployee(month: string, id: string) {
     const current = review(month);
-    if (!current.approval)
-      throw Error("Approve payroll before recording payments");
     const employee = current.employees.find((item) => item.id === id);
+    const approval = employee && approvalForEmployee(current, employee);
+    if (!approval) {
+      if (!current.approval && !firmApprovals(month).length)
+        throw Error("Approve payroll before recording payments");
+      throw Error("Employee is not included in approved payroll");
+    }
     if (!employee?.calculation)
       throw Error("Employee is not included in approved payroll");
     if (employee.calculation.net <= 0)
       throw Error("No amount is due for this employee");
-    return employee;
+    return approval;
   }
   function recordPayment(input: PaymentInput, operator: string) {
     const payment = paymentInputSchema.parse(input);
-    payableEmployee(payment.month, payment.id);
+    const approval = payableEmployee(payment.month, payment.id);
     if (payment.paidDate > dateKey())
       throw Error("Payment date cannot be in the future");
-    store.run(
-      "INSERT INTO payroll_payments VALUES(?,?,?,?,?,?,?) ON CONFLICT(month,id) DO UPDATE SET paidDate=excluded.paidDate,method=excluded.method,reference=excluded.reference,recordedBy=excluded.recordedBy,recordedAt=excluded.recordedAt",
-      payment.month,
+    const values = [
       payment.id,
       payment.paidDate,
       payment.method,
       payment.reference,
       operator,
       new Date().toISOString(),
-    );
+    ];
+    const update =
+      " ON CONFLICT(month,id) DO UPDATE SET paidDate=excluded.paidDate,method=excluded.method,reference=excluded.reference,recordedBy=excluded.recordedBy,recordedAt=excluded.recordedAt";
+    if (approval.firmId)
+      store.run(
+        "INSERT INTO firm_payroll_payments VALUES(?,?,?,?,?,?,?,?)" + update,
+        payment.month,
+        approval.firmId,
+        ...values,
+      );
+    else
+      store.run(
+        "INSERT INTO payroll_payments VALUES(?,?,?,?,?,?,?)" + update,
+        payment.month,
+        ...values,
+      );
   }
   function clearPayment(month: string, id: string) {
-    payableEmployee(month, id);
-    if (
-      !store.run(
-        "DELETE FROM payroll_payments WHERE month=? AND id=?",
-        month,
-        id,
-      ).changes
-    )
+    const approval = payableEmployee(month, id);
+    const result = approval.firmId
+      ? store.run(
+          "DELETE FROM firm_payroll_payments WHERE month=? AND firmId=? AND id=?",
+          month,
+          approval.firmId,
+          id,
+        )
+      : store.run(
+          "DELETE FROM payroll_payments WHERE month=? AND id=?",
+          month,
+          id,
+        );
+    if (!result.changes)
       throw Error("No payment is recorded for this employee");
   }
   return {

@@ -394,6 +394,8 @@ export type PayrollEmployee = {
   name: string;
   department: string;
   firm?: string;
+  firmId?: string;
+  approval?: PayrollApproval;
   active: number;
   assignment?: SalaryAssignment;
   facts: PayrollFacts;
@@ -426,14 +428,36 @@ export type PayrollApproval = {
   month: string;
   approvedAt: string;
   approvedBy: string;
+  firmId?: string;
+  firmName?: string;
+};
+export const LEGACY_PAYROLL_FIRM = "legacy-payroll";
+export type PayrollFirmScope = {
+  id: string;
+  name: string;
+  approval?: PayrollApproval;
+  plans?: SalaryPlan[];
+  employeeCount: number;
+  unassigned: number;
+  incomplete: number;
+  pending: number;
+  negative: number;
 };
 export type PayrollReview = {
   plans: SalaryPlan[];
   employees: PayrollEmployee[];
   approval?: PayrollApproval;
+  scope?: { id: string; name: string };
+  firmScopes?: PayrollFirmScope[];
 };
+export function approvalForEmployee(
+  report: PayrollReview,
+  employee: PayrollEmployee,
+) {
+  return employee.approval ?? report.approval;
+}
 export function paymentStatus(employee: PayrollEmployee, approved: boolean) {
-  if (!approved) return "Draft";
+  if (!approved && !employee.approval) return "Draft";
   if (employee.calculation?.net === 0) return "No amount due";
   return employee.payment ? "Paid" : "Unpaid";
 }

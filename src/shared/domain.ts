@@ -47,10 +47,20 @@ export const request = z.discriminatedUnion("op", [
   z.object({ op: z.literal("virtualIdRemovePhoto"), id }),
   z.object({ op: z.literal("personalSummary"), id }),
   z.object({ op: z.literal("personalSave"), id, patch: personalPatchSchema }),
-  z.object({ op: z.literal("payrollReview"), month: monthSchema }),
   z.object({
-    op: z.enum(["payrollApprove", "payrollExcel"]),
+    op: z.literal("payrollReview"),
     month: monthSchema,
+    firmId: id.optional(),
+  }),
+  z.object({
+    op: z.enum([
+      "payrollApprove",
+      "payrollExcel",
+      "payrollPaymentExport",
+      "payrollAccountingExport",
+    ]),
+    month: monthSchema,
+    firmId: id.optional(),
   }),
   z.object({ op: z.literal("payrollSlip"), month: monthSchema, id }),
   z.object({

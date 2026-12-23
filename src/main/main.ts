@@ -40,6 +40,12 @@ import { draftReminder, findRecords, summarizeMonth } from "./assistant";
 import { open } from "./store";
 import { payrollStore } from "./payroll";
 import { payrollWorkbook, salarySlipHtml } from "./payrollDocuments";
+import {
+  approvedPayrollRows,
+  payrollPaymentWorkbook,
+  payrollAccountingWorkbook,
+} from "./payrollFinanceDocuments";
+import { approvalForEmployee } from "../shared/payroll";
 import { maskPersonal, mergePersonal } from "./personal";
 import { personalPatchSchema } from "../shared/personal";
 import { virtualIdStore, loadIdPhoto } from "./virtualIds";
@@ -62,7 +68,7 @@ else
       record,
       get,
       roster,
-      firmAt,
+      firmIdentityAt,
       report,
       payrollAttendance,
     } = open(
@@ -75,7 +81,7 @@ else
       all,
       run,
       roster,
-      firmAt,
+      firmIdentityAt,
       payrollAttendance,
     });
     const scanner: FingerprintProvider = demo
@@ -492,16 +498,20 @@ else
           return maskPersonal(next);
         }
         case "payrollReview":
-          return payroll.review(r.month);
+          return payroll.review(r.month, r.firmId);
         case "payrollApprove": {
-          const ready = payroll.readyForApproval(r.month);
+          const ready = payroll.readyForApproval(r.month, r.firmId);
           const net = ready.employees.reduce(
             (sum, employee) => sum + (employee.calculation?.net ?? 0),
             0,
           );
           const confirmation = await dialog.showMessageBox(win, {
             type: "question",
-            message: "Approve and lock payroll for " + r.month + "?",
+            message:
+              "Approve and lock payroll for " +
+              (ready.scope ? ready.scope.name + " · " : "") +
+              r.month +
+              "?",
             detail:
               ready.employees.length +
               " employee salaries · Net " +
@@ -517,11 +527,13 @@ else
           if (confirmation.response !== 1) return;
           requireAdmin();
           db.transaction(() => {
-            payroll.approve(r.month, operator);
+            payroll.approve(r.month, operator, r.firmId);
             log(
               "",
               r.month + "-01",
-              "Approved and locked payroll for " + r.month,
+              "Approved and locked payroll for " +
+                (ready.scope ? ready.scope.name + " · " : "") +
+                r.month,
               "Payroll approved",
               operator,
               account,
@@ -558,25 +570,65 @@ else
             );
           })();
           return "saved";
-        case "payrollExcel": {
-          const report = payroll.review(r.month);
+        case "payrollExcel":
+        case "payrollPaymentExport":
+        case "payrollAccountingExport": {
+          const report = payroll.review(r.month, r.firmId);
+          const finance = r.op !== "payrollExcel";
+          if (finance) approvedPayrollRows(report);
+          const suffix = report.scope
+            ? "-" +
+              (report.scope.name
+                .replace(/[^A-Za-z0-9_-]+/g, "-")
+                .replace(/^-+|-+$/g, "") || report.scope.id)
+            : "";
+          const prefix =
+            r.op === "payrollPaymentExport"
+              ? "Salary-Payments"
+              : r.op === "payrollAccountingExport"
+                ? "Payroll-Accounting"
+                : "Payroll";
+          const draftSuffix =
+            finance ||
+            report.approval ||
+            report.employees.some((employee) => employee.approval)
+              ? ""
+              : "-Draft";
           const { filePath } = await dialog.showSaveDialog(win, {
-            title: "Export monthly payroll",
+            title:
+              r.op === "payrollPaymentExport"
+                ? "Export payment register and bank transfer queue (includes bank details)"
+                : r.op === "payrollAccountingExport"
+                  ? "Export payroll accounting report"
+                  : "Export monthly payroll",
             defaultPath:
-              "Payroll-" +
-              r.month +
-              (report.approval ? "" : "-Draft") +
-              ".xlsx",
+              prefix + "-" + r.month + suffix + draftSuffix + ".xlsx",
             filters: [{ name: "Excel workbook", extensions: ["xlsx"] }],
           });
           if (!filePath) return;
           requireAdmin();
-          const bytes = await payrollWorkbook(
-            r.month,
-            report,
-          ).xlsx.writeBuffer();
+          const workbook =
+            r.op === "payrollPaymentExport"
+              ? payrollPaymentWorkbook(r.month, report, personalDetails)
+              : r.op === "payrollAccountingExport"
+                ? payrollAccountingWorkbook(r.month, report)
+                : payrollWorkbook(r.month, report);
+          const bytes = await workbook.xlsx.writeBuffer();
           requireAdmin();
           safeWrite(filePath, Buffer.from(bytes));
+          if (finance)
+            log(
+              "",
+              r.month + "-01",
+              "Exported " +
+                prefix +
+                " · " +
+                (report.scope?.name || "All approved firms"),
+              "Payroll financial export",
+              operator,
+              account,
+              "Manual",
+            );
           return "saved";
         }
         case "payrollSlip": {
@@ -593,7 +645,7 @@ else
               r.id +
               "-" +
               r.month +
-              (report.approval ? "" : "-Draft") +
+              (approvalForEmployee(report, employee) ? "" : "-Draft") +
               ".pdf",
             filters: [{ name: "PDF document", extensions: ["pdf"] }],
           });
@@ -1110,7 +1162,7 @@ else
           try {
             if (
               copy.pragma("integrity_check", { simple: true }) !== "ok" ||
-              ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].includes(
+              ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].includes(
                 Number(copy.pragma("user_version", { simple: true })),
               ) ||
               (copy.pragma("foreign_key_check") as unknown[]).length > 0 ||
@@ -1164,10 +1216,19 @@ else
               "firm_assignments",
               "salary_net_overrides",
               "salary_deduction_waivers",
+              "firm_payroll_approvals",
+              "firm_payroll_payments",
             ];
             db.transaction(() => {
               for (const t of [...tables].reverse()) run("DELETE FROM " + t);
               for (const t of tables) {
+                if (
+                  ["firm_payroll_approvals", "firm_payroll_payments"].includes(
+                    t,
+                  ) &&
+                  Number(copy.pragma("user_version", { simple: true })) < 12
+                )
+                  continue;
                 if (
                   t === "salary_deduction_waivers" &&
                   Number(copy.pragma("user_version", { simple: true })) < 11

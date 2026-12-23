@@ -79,8 +79,8 @@ export const pageGuides: Record<string, Guide> = {
       "Calculate salary from employee pay rules and attendance, then complete monthly payroll.",
     actions: [
       "Configure salary grades and individual adjustments",
-      "Review and approve a completed month",
-      "Preview salary slips, export PDFs and Excel, record payments",
+      "Select a firm and approve its completed payroll",
+      "Export firm payment registers and accounting reports",
     ],
   },
   History: {

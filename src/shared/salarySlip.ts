@@ -1,5 +1,6 @@
 import {
   paymentStatus,
+  approvalForEmployee,
   type PayrollEmployee,
   type PayrollReview,
 } from "./payroll";
@@ -18,9 +19,8 @@ export function makeSalarySlip(
 ) {
   const c = employee.calculation;
   if (!c) throw Error("Assign a salary grade before generating a salary slip");
-  const status = report.approval
-    ? "Approved salary slip"
-    : "Draft salary calculation";
+  const approval = approvalForEmployee(report, employee);
+  const status = approval ? "Approved salary slip" : "Draft salary calculation";
   const facts = employee.facts;
   const metadata: SlipField[] = [
     ["Employee", employee.name],
@@ -28,12 +28,12 @@ export function makeSalarySlip(
     ["Department", employee.department || "—"],
     ["Salary grade", employee.assignment?.grade || "—"],
     ["Payroll month", month],
-    ["Payment status", paymentStatus(employee, !!report.approval)],
-    ["Approved by", report.approval?.approvedBy || "Pending approval"],
+    ["Payment status", paymentStatus(employee, !!approval)],
+    ["Approved by", approval?.approvedBy || "Pending approval"],
     [
       "Approved at",
-      report.approval?.approvedAt
-        ? new Date(report.approval.approvedAt).toLocaleString("en-IN")
+      approval?.approvedAt
+        ? new Date(approval.approvedAt).toLocaleString("en-IN")
         : "—",
     ],
     ...(employee.payment
@@ -74,7 +74,7 @@ export function makeSalarySlip(
       ["Total deductions", rupees(c.deductions)],
       ["Net salary", rupees(c.net)],
     ] as SlipField[],
-    draftNotice: report.approval
+    draftNotice: approval
       ? undefined
       : "Draft calculation. Payroll has not been approved and amounts may change.",
     footer: "Generated from Clockdesk local payroll records.",

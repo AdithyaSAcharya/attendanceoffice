@@ -92,6 +92,7 @@ const employee = z.object({
   name: z.string().min(1),
   department: z.string(),
   firm: z.string().optional(),
+  firmId: z.string().optional(),
   active: z.number().int().min(0).max(1),
   assignment: z.object({
     id: z.string(),

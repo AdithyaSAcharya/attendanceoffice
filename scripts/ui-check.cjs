@@ -392,7 +392,7 @@ async function call(op, x = {}) {
     await document.getByText("Example Consulting", { exact: true }).waitFor();
     if (
       !(await slipPreview
-        .getByRole("button", { name: "Approve and lock month" })
+        .getByRole("button", { name: "Approve and lock firm" })
         .isDisabled())
     )
       throw Error("Current payroll month must remain open");
@@ -681,6 +681,30 @@ async function call(op, x = {}) {
       grade: "Final salary grade",
       rate: null,
     });
+    const secondFirm = (await call("review")).firms.find(
+      (f) => f.name === "Example Consulting",
+    );
+    await call("employee", {
+      id: "PAY-SECOND",
+      name: "Second firm employee",
+      department: "General",
+      shift: "Standard",
+      phone: "",
+      joined: approvalDay,
+      firmId: secondFirm.id,
+    });
+    await call("correct", {
+      id: "PAY-SECOND",
+      day: approvalDay,
+      arrival: "09:00",
+      departure: "18:00",
+      reason: "Training second firm",
+    });
+    await call("personalSave", {
+      id: "PAY-DEMO",
+      patch: { bankAccount: "0000123456", ifsc: "TEST0000001" },
+    });
+
     await click("Payroll");
     await t.getByLabel("Payroll month").fill(approvalMonth);
     await t.getByLabel("Select payroll employee").selectOption("PAY-DEMO");
@@ -704,19 +728,50 @@ async function call(op, x = {}) {
       .waitFor();
     await snap("Waived-deduction-payslip");
     await slipPreview
-      .getByRole("button", { name: "Approve and lock month" })
+      .getByRole("button", { name: "Approve and lock firm" })
       .click();
     await document
       .getByRole("heading", { name: "Approved salary slip" })
       .waitFor();
     await click("Back to salary details");
     await click("Back to payroll");
+    const firmPicker = t.getByLabel("Payroll firm");
+    await firmPicker.selectOption({ label: "Main Office · Approved" });
     await t
       .getByRole("heading", { name: "Approved payroll", exact: true })
       .waitFor();
     await click("Export payroll Excel");
-    if (!fs.existsSync(path.join(dir, "Payroll-" + approvalMonth + ".xlsx")))
-      throw Error("Approved payroll Excel missing");
+    if (
+      !fs.existsSync(
+        path.join(dir, "Payroll-" + approvalMonth + "-Main-Office.xlsx"),
+      )
+    )
+      throw Error("Approved firm payroll Excel missing");
+    await click("Payment export");
+    await click("Accounting report");
+    const paymentBook = new (require("exceljs").Workbook)();
+    await paymentBook.xlsx.readFile(
+      path.join(dir, "Salary-Payments-" + approvalMonth + "-Main-Office.xlsx"),
+    );
+    if (
+      paymentBook.getWorksheet("Bank transfer queue").getCell("D2").value !==
+      "0000123456"
+    )
+      throw Error("Firm payment queue missing bank account");
+    if (paymentBook.getWorksheet("Bank transfer queue").rowCount !== 2)
+      throw Error("Payment queue included another firm's employee");
+    const accountingBook = new (require("exceljs").Workbook)();
+    await accountingBook.xlsx.readFile(
+      path.join(
+        dir,
+        "Payroll-Accounting-" + approvalMonth + "-Main-Office.xlsx",
+      ),
+    );
+    const journal = accountingBook.getWorksheet("Payroll journal").lastRow;
+    if (journal.getCell(5).value !== journal.getCell(6).value)
+      throw Error("Accounting journal is not balanced");
+    await snap("Firm-payroll-approved");
+
     await t.getByLabel("Select payroll employee").selectOption("PAY-DEMO");
     await t.getByText("Approved and locked salary", { exact: false }).waitFor();
     await t
@@ -756,6 +811,30 @@ async function call(op, x = {}) {
     await click("Confirm unpaid");
     await t.getByText("Unpaid · ₹35,000.00", { exact: true }).waitFor();
     await snap("Payroll-approved");
+    await click("Back to payroll");
+    await firmPicker.selectOption(secondFirm.id);
+    await t.getByText("Payroll needs review", { exact: true }).waitFor();
+    if (
+      !(await t
+        .getByRole("button", { name: "Approve and lock firm", exact: true })
+        .isDisabled())
+    )
+      throw Error("Unassigned second firm should remain unapproved");
+    await t.getByLabel("Select payroll employee").selectOption("PAY-SECOND");
+    await t
+      .getByLabel("Salary grade", { exact: true })
+      .selectOption("Final salary grade");
+    await click("Save assignment");
+    await click("Back to payroll");
+    await click("Approve and lock firm");
+    await t
+      .getByRole("heading", { name: "Approved payroll", exact: true })
+      .waitFor();
+    await firmPicker.selectOption("");
+    await t
+      .getByText("All included firms are approved and locked.", { exact: true })
+      .waitFor();
+    await snap("Firm-payroll-all-approved");
     await click("Payroll");
     await t
       .getByRole("heading", { name: "Monthly payroll", exact: true })
